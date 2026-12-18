@@ -258,3 +258,11 @@ body:has(#tut:not([hidden])) #scoreboard, body:has(#tut:not([hidden])) #practice
 body.practice .practice-only{display:block}
 .twos-only{display:none}
 body.twos .twos-only{display:block}
+.keybinds{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}
+.keyrow{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;font-weight:600}
+.keybtn{min-width:110px;height:32px;padding:0 10px;border-radius:7px;border:1px solid var(--line2);background:rgba(0,0,0,.3);color:var(--text);font-weight:700;font-size:13px;cursor:pointer}
+.keybtn:hover{border-color:var(--accent)}
+.keybtn.changed{color:var(--accent)}
+.keybtn.wait{border-color:var(--accent);background:rgba(255,255,255,.08);animation:keywait 1s ease-in-out infinite}
+@keyframes keywait{50%{opacity:.55}}
+#bKeysReset{margin-bottom:16px}

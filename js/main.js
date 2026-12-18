@@ -84,18 +84,49 @@ const BOT_TEAMS = {
 // ---------------- input ----------------
 const keys = new Set();
 const edges = new Set();
-const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ', 'KeyL', 'KeyF', 'KeyR']);
+// Rebindable keys. The game reads each action's built-in code (the default key); the key you
+// picked in Settings is translated to it here, so touch, gamepad and online play are unchanged.
+const ACTIONS = [
+  ['up', 'KeyW', 'Move up'], ['down', 'KeyS', 'Move down'], ['left', 'KeyA', 'Move left'], ['right', 'KeyD', 'Move right'],
+  ['shoot', 'KeyE', 'Shoot (hold)'], ['jump', 'Space', 'Jump · block · dunk'], ['move', 'KeyQ', 'Dribble move'],
+  ['slapO', 'KeyL', 'Slap defender (with ball)'], ['slapD', 'KeyF', 'Slap / steal (defense)'],
+  ['pass', 'Digit1', 'Pass / call for ball (2v2)'], ['reset', 'KeyR', 'Reset ball (practice)'],
+];
+const EXTRA_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Numpad1']; // keep working unless you bind them to something
+const RESERVED_KEYS = new Set(['Escape', 'KeyH']); // pause and hide controls
+const keyMap = new Map(); // key you press -> built-in code
+function keyOf(id) { const a = ACTIONS.find(x => x[0] === id); return (S.keys && S.keys[id]) || a[1]; }
+function rebuildKeyMap() {
+  keyMap.clear();
+  for (const c of EXTRA_KEYS) keyMap.set(c, c);
+  for (const [id, def] of ACTIONS) keyMap.set(keyOf(id), def);
+  keys.clear(); edges.clear();
+}
+function keyName(code) {
+  const arrows = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' };
+  if (arrows[code]) return arrows[code];
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit\d$/.test(code)) return code.slice(5);
+  if (/^Numpad/.test(code)) return 'Num ' + code.slice(6);
+  return code.replace(/(Left|Right)$/, m => m === 'Left' ? ' (L)' : ' (R)');
+}
+const kb = id => `<kbd>${keyName(keyOf(id))}</kbd>`;
+let rebinding = null; // action id waiting for a key in Settings
 window.addEventListener('keydown', e => {
   unlockAudio();
+  if (rebinding) { e.preventDefault(); finishRebind(e.code); return; }
   const tag = (e.target && e.target.tagName) || '';
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-  if (app.state === 'game' && GAME_KEYS.has(e.code)) e.preventDefault();
   if (e.code === 'Escape' && app.state === 'game') { togglePause(); return; }
   if (e.code === 'KeyH' && app.state === 'game') { guideHidden = !guideHidden; guideAuto = 0; return; } // your choice sticks
-  if (!e.repeat) edges.add(e.code);
-  keys.add(e.code);
+  const code = keyMap.get(e.code);
+  if (!code) return;
+  if (app.state === 'game') e.preventDefault();
+  if (!e.repeat) edges.add(code);
+  keys.add(code);
 });
-window.addEventListener('keyup', e => keys.delete(e.code));
+window.addEventListener('keyup', e => { const code = keyMap.get(e.code); if (code) keys.delete(code); });
+rebuildKeyMap();
 // analog stick (touch joystick or gamepad) overrides the digital direction when it's in use
 function stick(c) { if (Math.hypot(virt.mx, virt.mz) > 0.01) { c.mx = virt.mx; c.mz = virt.mz; } }
 window.addEventListener('blur', () => keys.clear());
@@ -312,14 +343,37 @@ function teamChanged() {
 function openSettings() {
   $('sName').value = save.name; $('sQuality').value = S.quality; $('sShadows').checked = S.shadows;
   $('sFps').checked = S.fps; $('sFpsCap').value = String(S.fpsCap || 0); $('sAuto').checked = S.autoQ; $('sMinutes').value = String(S.minutes); $('sVol').value = S.volume;
+  rebinding = null; renderKeys();
 }
 $('sName').addEventListener('input', () => { save.name = $('sName').value.trim().slice(0, 14) || 'Player'; persist(); });
-$('sQuality').addEventListener('change', () => { S.quality = $('sQuality').value; persist(); applyQuality(); loadCourt(save.court); buildPreview(); toast('Graphics updated'); });
+$('sQuality').addEventListener('change', () => { S.quality = $('sQuality').value; S.autoQ = false; $('sAuto').checked = false; persist(); // your pick sticks: no more auto-adjusting
+  applyQuality(); loadCourt(save.court); buildPreview(); toast('Graphics updated'); });
 $('sShadows').addEventListener('change', () => { S.shadows = $('sShadows').checked; persist(); applyQuality(); loadCourt(save.court); buildPreview(); });
 $('sFps').addEventListener('change', () => { S.fps = $('sFps').checked; persist(); });
 $('sFpsCap').addEventListener('change', () => { S.fpsCap = +$('sFpsCap').value; persist(); });
 $('sAuto').addEventListener('change', () => { S.autoQ = $('sAuto').checked; persist(); });
 $('sMinutes').addEventListener('change', () => { S.minutes = Number($('sMinutes').value); persist(); });
+// keybinds: click a key, then press the new one. A key already in use swaps with it.
+function renderKeys() {
+  $('sKeys').innerHTML = ACTIONS.map(([id, def, label]) =>
+    `<div class="keyrow"><span>${label}</span><button class="keybtn${rebinding === id ? ' wait' : ''}${keyOf(id) !== def ? ' changed' : ''}" data-act="${id}">${rebinding === id ? 'Press a key…' : keyName(keyOf(id))}</button></div>`).join('');
+}
+$('sKeys').addEventListener('click', e => {
+  const b = e.target.closest('.keybtn'); if (!b) return; b.blur(); // so Space/Enter can be picked as a key
+  rebinding = rebinding === b.dataset.act ? null : b.dataset.act; renderKeys();
+});
+function finishRebind(code) {
+  const id = rebinding; rebinding = null;
+  if (code === 'Escape') { renderKeys(); return; } // cancel
+  if (RESERVED_KEYS.has(code)) { toast(`${keyName(code)} is used for ${code === 'Escape' ? 'pause' : 'hide controls'}`); renderKeys(); return; }
+  const old = keyOf(id);
+  const other = ACTIONS.find(([o]) => o !== id && keyOf(o) === code);
+  const set = (a, c) => { const def = ACTIONS.find(x => x[0] === a)[1]; if (c === def) delete S.keys[a]; else S.keys[a] = c; };
+  set(id, code);
+  if (other) { set(other[0], old); toast(`Swapped with ${other[2]}`); }
+  persist(); rebuildKeyMap(); renderKeys();
+}
+$('bKeysReset').addEventListener('click', () => { S.keys = {}; rebinding = null; persist(); rebuildKeyMap(); renderKeys(); toast('Keys reset'); });
 $('sVol').addEventListener('input', () => { S.volume = Number($('sVol').value); setVolume(S.volume); persist(); });
 // two-click confirm (browser confirm() popups are blocked on some hosts)
 let resetArm = 0;
@@ -459,17 +513,17 @@ function startPractice(quiet) {
   app.local = me;
   m.start();
   enterGame(m, 'practice');
-  if (!quiet) toast(virt.touch ? 'Practice: no clock, no defender. Tap Ball to get it back.' : 'Practice: no clock, no defender. Press R to get the ball back.');
+  if (!quiet) toast(virt.touch ? 'Practice: no clock, no defender. Tap Ball to get it back.' : `Practice: no clock, no defender. Press ${keyName(keyOf('reset'))} to get the ball back.`);
 }
 
 // ---------------- tutorial: a short hands-on walkthrough in practice mode, skippable any time ----------------
 const tut = { on: false, step: 0, t: 0, prog: 0, done: false };
 const TUT = [
-  { kb: 'Move with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or the arrow keys.', touch: 'Drag the stick on the left to move.' },
-  { kb: 'Press <kbd>Q</kbd> for a dribble move. Hold <kbd>A</kbd> or <kbd>D</kbd> with it to cross over.', touch: 'Tap <b>Move</b> for a dribble move. Push the stick sideways with it to cross over.' },
-  { kb: 'Hold <kbd>E</kbd> to shoot and let go when the meter is at the top, in the <b style="color:#38d878">green</b>.', touch: 'Hold <b>Shoot</b> and let go when the meter is at the top, in the <b style="color:#38d878">green</b>.' },
-  { kb: 'Run at the rim and press <kbd>Space</kbd> twice quickly to dunk. <kbd>R</kbd> gets the ball back.', touch: 'Run at the rim and tap <b>Jump</b> twice quickly to dunk. <b>Ball</b> gets the ball back.' },
-  { kb: 'On defense, <kbd>F</kbd> slaps for a steal and <kbd>Space</kbd> blocks. A missed slap slows you down, and reaching in during a dribble move can put you on the floor.',
+  { kb: () => `Move with ${kb('up')}${kb('left')}${kb('down')}${kb('right')} or the arrow keys.`, touch: 'Drag the stick on the left to move.' },
+  { kb: () => `Press ${kb('move')} for a dribble move. Hold ${kb('left')} or ${kb('right')} with it to cross over.`, touch: 'Tap <b>Move</b> for a dribble move. Push the stick sideways with it to cross over.' },
+  { kb: () => `Hold ${kb('shoot')} to shoot and let go when the meter is at the top, in the <b style="color:#38d878">green</b>.`, touch: 'Hold <b>Shoot</b> and let go when the meter is at the top, in the <b style="color:#38d878">green</b>.' },
+  { kb: () => `Run at the rim and press ${kb('jump')} twice quickly to dunk. ${kb('reset')} gets the ball back.`, touch: 'Run at the rim and tap <b>Jump</b> twice quickly to dunk. <b>Ball</b> gets the ball back.' },
+  { kb: () => `On defense, ${kb('slapD')} slaps for a steal and ${kb('jump')} blocks. A missed slap slows you down, and reaching in during a dribble move can put you on the floor.`,
     touch: 'On defense, <b>Steal</b> slaps for the ball and <b>Jump</b> blocks. A missed slap slows you down, and reaching in during a dribble move can put you on the floor.', card: true },
 ];
 function askTutorial(next) { tut.next = next; show('tutask'); }
@@ -487,7 +541,7 @@ function renderTut() {
   const st = TUT[tut.step], last = tut.step === TUT.length - 1;
   $('tut').hidden = false;
   $('tutStep').textContent = `${tut.step + 1} / ${TUT.length}`;
-  $('tutText').innerHTML = virt.touch ? st.touch : st.kb;
+  $('tutText').innerHTML = virt.touch ? st.touch : st.kb();
   $('tutBar').style.width = (tut.done || st.card ? 100 : Math.round(tut.prog * 100)) + '%';
   $('tutNext').hidden = !(tut.done || st.card || tut.t > 15);
   $('tutNext').textContent = last ? 'Finish' : (tut.done ? 'Next' : 'Skip step');
@@ -1020,14 +1074,14 @@ function updateHUD(dt) {
     gd._k = gkey;
     if (guideHidden) gd.innerHTML = '<span class="hide"><kbd>H</kbd>show controls</span>';
     else if (off) gd.innerHTML = `<h5>OFFENSE · YOU HAVE THE BALL</h5>
-      <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>move · <kbd>Space</kbd>jump · <kbd>Space</kbd>×2 near rim = DUNK</div>
-      <div><kbd>E</kbd>hold, release in the <b style="color:#38d878">green</b> at the top to shoot</div>
-      <div><kbd>Q</kbd>dribble move: alone=hesi · +A/D=crossover · +S=between legs · +W=behind back · diagonal=burst</div>
-      <div>${twos ? '<kbd>1</kbd>pass to teammate · ' : ''}<kbd>L</kbd>slap defender${app.mode === 'practice' ? ' · <kbd>R</kbd>reset ball' : ''} · <span class="hide"><kbd>H</kbd>hide <kbd>Esc</kbd>pause</span></div>`;
+      <div>${kb('up')}${kb('left')}${kb('down')}${kb('right')}move · ${kb('jump')}jump · ${kb('jump')}×2 near rim = DUNK</div>
+      <div>${kb('shoot')}hold, release in the <b style="color:#38d878">green</b> at the top to shoot</div>
+      <div>${kb('move')}dribble move: alone=hesi · +${keyName(keyOf('left'))}/${keyName(keyOf('right'))}=crossover · +${keyName(keyOf('down'))}=between legs · +${keyName(keyOf('up'))}=behind back · diagonal=burst</div>
+      <div>${twos ? kb('pass') + 'pass to teammate · ' : ''}${kb('slapO')}slap defender${app.mode === 'practice' ? ' · ' + kb('reset') + 'reset ball' : ''} · <span class="hide"><kbd>H</kbd>hide <kbd>Esc</kbd>pause</span></div>`;
     else gd.innerHTML = `<h5>DEFENSE · NO BALL</h5>
-      <div><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>move</div>
-      <div><kbd>Space</kbd>jump (block / rebound) · <kbd>F</kbd>slap / steal${twos ? ' · <kbd>1</kbd>call for the ball' : ''}</div>
-      <div>${app.mode === 'practice' ? '<kbd>R</kbd>reset ball · ' : ''}<span class="hide"><kbd>H</kbd>hide <kbd>Esc</kbd>pause</span></div>`;
+      <div>${kb('up')}${kb('left')}${kb('down')}${kb('right')}move</div>
+      <div>${kb('jump')}jump (block / rebound) · ${kb('slapD')}slap / steal${twos ? ' · ' + kb('pass') + 'call for the ball' : ''}</div>
+      <div>${app.mode === 'practice' ? kb('reset') + 'reset ball · ' : ''}<span class="hide"><kbd>H</kbd>hide <kbd>Esc</kbd>pause</span></div>`;
   }
 
   // practice stats

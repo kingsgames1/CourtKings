@@ -5,7 +5,7 @@ import { Ball, BALL_R, GRAVITY, launchVelocity } from './ball.js';
 import { PlayerModel } from './player.js';
 
 export const TUNE = {
-  runSpeed: 5.0, ballSpeed: 4.6, accel: 32, jumpV: 4.3, fullSpeed: 1.3,
+  runSpeed: 5.0, ballSpeed: 4.6, accel: 32, jumpV: 4.3, jumpCD: 0.3, fullSpeed: 1.3,
   stunTime: 1.5, slapCD: 1.1, whiffSlow: 1.5, fallTime: 1.8, ankleChance: 0.08, checkHold: 2.0, checkGap: 3.1, shotClock: 12, shotClockFull: 20, slapRange: 1.3, stealReach: 0.95,
   meterTime: 0.85, layupMeterTime: 0.6, greenSize: 0.2, yellowSize: 0.3,
 };
@@ -35,7 +35,7 @@ export class Athlete {
     this.hasBall = false; this.ballHand = 'R';
     this.action = null; this.actionT = 0;
     this.shot = null; this.move = null; this.slapHit = false;
-    this.stun = 0; this.slapCD = 0; this.moveCD = 0; this.chainT = 0; this.combo = 0; this.slowT = 0; this.landT = 0; this.pickupLock = 0;
+    this.stun = 0; this.slapCD = 0; this.moveCD = 0; this.chainT = 0; this.combo = 0; this.slowT = 0; this.landT = 0; this.pickupLock = 0; this.jumpCD = 0;
     this.defending = false; this.dribblePhase = 0; this.needsClear = false;
     this.speedMul = 1; this.remote = false; this.lockFacing = null;
     this.dunk = null; this.lastJumpT = -9; this.dribbleLow = 0; this.fall = 0;
@@ -359,7 +359,7 @@ export class Match {
     const opp = this.opponent(a);
     a.slapCD = Math.max(0, a.slapCD - dt); a.moveCD = Math.max(0, a.moveCD - dt);
     a.chainT = Math.max(0, a.chainT - dt); a.slowT = Math.max(0, a.slowT - dt);
-    a.landT = Math.max(0, a.landT - dt); a.pickupLock = Math.max(0, a.pickupLock - dt);
+    a.landT = Math.max(0, a.landT - dt); a.jumpCD = Math.max(0, a.jumpCD - dt); a.pickupLock = Math.max(0, a.pickupLock - dt);
     if (a.chainT <= 0) a.combo = 0;
 
     let mx = c.mx, mz = c.mz;
@@ -488,7 +488,7 @@ export class Match {
         const dh = distToHoop(a.pos.x, a.pos.z, a.hoop);
         const canDunk = a.hasBall && (a.action === null || a.action === 'move') && dh < 3.2 && toFrame(a.pos.x, a.hoop) < BOARD.x0 - 0.25;
         if (canDunk && (quick || !a.onGround)) this.startDunk(a);
-        else if (a.onGround && a.action !== 'shoot' && a.action !== 'layup' && a.action !== 'dunk') { a.vy = TUNE.jumpV; this.emit('jump', { id: a.id }); }
+        else if (a.onGround && a.jumpCD <= 0 && a.action !== 'shoot' && a.action !== 'layup' && a.action !== 'dunk') { a.vy = TUNE.jumpV; this.emit('jump', { id: a.id }); }
         a.lastJumpT = this.time;
       }
     }
@@ -530,7 +530,7 @@ export class Match {
     if (a.action === 'dunk' && a.dunk.phase === 'hang') { a.vy = 0; }
     else if (!a.onGround || a.vy > 0) {
       a.vy += GRAVITY * dt; a.pos.y += a.vy * dt;
-      if (a.pos.y <= 0) { a.pos.y = 0; a.vy = 0; a.landT = 0.12; this.emit('land', { id: a.id }); }
+      if (a.pos.y <= 0) { a.pos.y = 0; a.vy = 0; a.landT = 0.12; a.jumpCD = TUNE.jumpCD; this.emit('land', { id: a.id }); }
     }
 
     // --- facing ---

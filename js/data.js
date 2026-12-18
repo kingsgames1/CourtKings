@@ -172,7 +172,7 @@ function defaults() {
       useUniform: false, uniform: 'home',
     },
     court: 'arena',
-    settings: { quality: detectQuality(), autoQ: true, tutorialDone: false, shadows: true, fps: false, fpsCap: 0, minutes: 2, volume: 0.7, full: false },
+    settings: { quality: detectQuality(), autoQ: true, tutorialDone: false, shadows: true, fps: false, fpsCap: 0, minutes: 2, volume: 0.7, full: false, keys: {} },
     stats: { wins: 0, losses: 0, makes: 0, attempts: 0, practiceMakes: 0, practiceAttempts: 0 },
   };
 }

@@ -16,6 +16,8 @@ deno run --allow-net --allow-read server.ts 8080
 
 Open http://localhost:8080. Other computers on the same network (e.g. Chromebooks) can open `http://<this-computer's-IP>:8080`.
 
+**Downloaded copies update themselves:** `build-download.sh` puts a small updater in the file. When it's online it checks `version.json` on https://kingsgames1.github.io/courtkings-game/, downloads the newer `index.html` in the background and offers a restart (saves are kept). To ship an update, run `sh build-download.sh` and copy `download/Court Kings.html` (as `index.html`) and `download/version.json` into the courtkings-game repo, then push.
+
 Bots, Practice, Customize and My Team work without internet. Only **Parties** need the server. Quick Match works offline too (see below).
 
 ### Live online: https://courtkings.pages.dev
@@ -51,6 +53,7 @@ Note: some school networks block WebSockets or unknown sites; if parties can't c
 **Offense (you have the ball)**: `W` `A` `S` `D` move · `Space` jump · `Space` twice near the rim = **dunk** · `E` hold & release to shoot · `Q` dribble move · `L` slap
 **Defense (no ball)**: arrow keys or WASD move · `Space` jump (block / rebound) · `F` slap / steal
 `Esc` pause · `H` hide controls · `R` reset ball (practice)
+**Keybinds:** every keyboard key above (except `Esc` and `H`) can be changed in *Settings → Controls*. Picking a key that's already used swaps the two.
 **2v2:** `1` with the ball passes to your teammate (the shot clock keeps running). `1` without the ball calls for it: your friend sees "wants the ball" and a 1 over your head.
 
 **Touchscreen:** after the first touch, an on-screen stick (move) and buttons (Shoot, Jump, Move, Steal, Pass in 2v2, and Ball in practice) appear. **Gamepad:** left stick or d-pad move, A jump, X or RB/RT shoot, B dribble move, Y steal, LB pass (2v2), Start pause.
