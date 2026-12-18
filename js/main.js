@@ -167,6 +167,27 @@ function show(id) {
   if (id) $('scr-' + id).classList.add('on');
   app.screen = id;
 }
+// Download: saves the one-file build (from GitHub Pages) as "Court Kings.html",
+// which opens with a double-click. Hidden when already playing from that file.
+const DOWNLOAD_URL = 'https://kingsgames1.github.io/courtkings-game/index.html';
+const dlBtn = $('mDownload');
+if (location.protocol === 'file:') dlBtn.hidden = true;
+dlBtn.addEventListener('click', async () => {
+  SFX.click();
+  const label = dlBtn.textContent;
+  dlBtn.textContent = 'Downloading…';
+  try {
+    const res = await fetch(DOWNLOAD_URL, { cache: 'no-cache' });
+    if (!res.ok) throw new Error(res.status);
+    const url = URL.createObjectURL(await res.blob());
+    const a = Object.assign(document.createElement('a'), { href: url, download: 'Court Kings.html' });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) {
+    window.open(DOWNLOAD_URL, '_blank');
+  }
+  dlBtn.textContent = label;
+});
 document.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => {
   SFX.click();
   const go = b.dataset.go;
