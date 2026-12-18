@@ -5,6 +5,7 @@ import { buildCourt, HOOP, BASELINE2_X, pastHalf, DEEP_D, DEEP_GREEN } from './c
 import { itemThumb } from './thumbs.js';
 import { virt, initTouch, pollGamepad } from './input.js';
 import { Splash } from './splash.js';
+import { GreenFx } from './fx.js';
 import { Match, Athlete, newCtrl } from './game.js';
 import { Bot } from './ai.js';
 import { Net } from './net.js';
@@ -25,6 +26,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 200);
 let court = null;
 const splash = new Splash(scene);
+const greenFx = new GreenFx(scene);
 
 let lowScale = 0.7; // render scale on Low; auto quality can lower it further
 function shadowsOn() { return S.shadows && S.quality !== 'low'; }
@@ -630,6 +632,11 @@ function feed(text, color = '#fff') {
   f.appendChild(d); setTimeout(() => d.remove(), 1600);
   while (f.children.length > 3) f.firstChild.remove();
 }
+function moveFeed(text) { // dribble move names go in the corner, not the middle of the screen
+  const f = $('moveFeed'); const d = document.createElement('div'); d.className = 'mf'; d.textContent = text;
+  f.appendChild(d); setTimeout(() => d.remove(), 1300);
+  while (f.children.length > 3) f.firstChild.remove();
+}
 function tooFarHint() {
   const now = performance.now();
   if (now - (tooFarHint.t || 0) < 1200) return; tooFarHint.t = now;
@@ -654,6 +661,7 @@ function handleEvents(list, localId) {
       case 'go': countdownShow('GO'); SFX.whistle(); break;
       case 'release':
         SFX.release(e.quality);
+        if (e.quality === 'green') greenFx.start(m.ball); // green flames wrap the ball on a perfect release
         if (mine(e.id)) popup(e.quality === 'green' ? 'PERFECT!' : e.quality === 'yellow' ? 'GOOD' : (e.late ? 'TOO LATE' : 'TOO EARLY'), e.quality === 'green' ? '#39ff6a' : e.quality === 'yellow' ? '#ffd23f' : '#ff4a3a');
         break;
       case 'swish': {
@@ -703,7 +711,7 @@ function handleEvents(list, localId) {
         if (e.reason === 'shotclock') SFX.buzzer();
         feed(`${nameOf(e.to)}'s ball`, '#fff');
         break;
-      case 'move': SFX.move(); if (mine(e.id)) feed(e.combo > 1 ? `${e.name} ×${e.combo}` : e.name, '#29d9ff'); break;
+      case 'move': SFX.move(); if (mine(e.id)) moveFeed(e.combo > 1 ? `${e.name} ×${e.combo}` : e.name); break;
       case 'ankles': popup('ANKLES BROKEN!', '#ff8a1f'); SFX.cheer(1.2); break;
       case 'clear': if (mine(e.id)) feed('TAKE IT BACK! Clear past the arc', '#ff8a8a'); break;
       case 'cleared': if (mine(e.id)) feed('CLEARED – you can score', '#39ff6a'); break;
@@ -1076,7 +1084,7 @@ function updateHUD(dt) {
     else if (off) gd.innerHTML = `<h5>OFFENSE · YOU HAVE THE BALL</h5>
       <div>${kb('up')}${kb('left')}${kb('down')}${kb('right')}move · ${kb('jump')}jump · ${kb('jump')}×2 near rim = DUNK</div>
       <div>${kb('shoot')}hold, release in the <b style="color:#38d878">green</b> at the top to shoot</div>
-      <div>${kb('move')}dribble move: alone=hesi · +${keyName(keyOf('left'))}/${keyName(keyOf('right'))}=crossover · +${keyName(keyOf('down'))}=between legs · +${keyName(keyOf('up'))}=behind back · diagonal=burst</div>
+      <div>${kb('move')}dribble move: alone=crossover in place · +${keyName(keyOf('left'))}/${keyName(keyOf('right'))}=crossover · +${keyName(keyOf('down'))}=between legs · +${keyName(keyOf('up'))}=behind back · diagonal=burst</div>
       <div>${twos ? kb('pass') + 'pass to teammate · ' : ''}${kb('slapO')}slap defender${app.mode === 'practice' ? ' · ' + kb('reset') + 'reset ball' : ''} · <span class="hide"><kbd>H</kbd>hide <kbd>Esc</kbd>pause</span></div>`;
     else gd.innerHTML = `<h5>DEFENSE · NO BALL</h5>
       <div>${kb('up')}${kb('left')}${kb('down')}${kb('right')}move</div>
@@ -1211,6 +1219,9 @@ function frame(now) {
   edges.clear();
 
   splash.update(dt);
+  // green fire burns out once the shot is over (made, blocked, rebounded or picked up)
+  if (greenFx.on > 0 && (!app.match || greenFx.ball !== app.match.ball || app.match.ball.owner || !app.match.ball.shot || app.match.ball.shot.touched)) greenFx.stop();
+  greenFx.update(dt);
   // net animation
   if (court) {
     court.update(dt, app.match ? app.match.excite : 0);

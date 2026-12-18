@@ -107,6 +107,142 @@ export function mergeStatic(root, deep = true) {
 
 function joint(parent, x = 0, y = 0, z = 0) { const j = new THREE.Object3D(); j.position.set(x, y, z); parent.add(j); return j; }
 
+// One smooth limb segment hanging from its joint (y = 0 down to -len) with rounded ends.
+// prof(t) is the base radius (t: 0 at the top, 1 at the bottom). Each muscle pushes the surface
+// out around angle a (0 = front/+Z, PI/2 = +X) near t, so bulges flow into the limb
+// instead of being separate balls stuck on top of it.
+function limbGeo(len, prof, muscles = [], segs = 18, rings = 18) {
+  const rad = (t, a) => {
+    let r = prof(t);
+    for (const m of muscles) {
+      const d = Math.cos(a - m.a);
+      if (d > 0) r += m.amp * Math.exp(-(((t - m.t) / m.w) ** 2)) * d ** (m.p || 1.6);
+    }
+    return r;
+  };
+  const c0 = prof(0) * 0.85, c1 = prof(1) * 0.85, capN = 4, rows = [];
+  for (let i = 1; i <= capN; i++) { const th = (i / capN) * Math.PI / 2; rows.push({ y: c0 * Math.cos(th), k: Math.sin(th), t: 0 }); }
+  for (let i = 1; i < rings; i++) rows.push({ y: -len * i / rings, k: 1, t: i / rings });
+  for (let i = 0; i < capN; i++) { const th = (i / capN) * Math.PI / 2; rows.push({ y: -len - c1 * Math.sin(th), k: Math.cos(th), t: 1 }); }
+  const pos = [0, c0, 0], uv = [0.5, 1], idx = [];
+  rows.forEach((row, ri) => {
+    for (let j = 0; j < segs; j++) {
+      const a = (j / segs) * Math.PI * 2, r = rad(row.t, a) * row.k;
+      pos.push(Math.sin(a) * r, row.y, Math.cos(a) * r); uv.push(j / segs, 1 - ri / rows.length);
+    }
+  });
+  const bottom = pos.length / 3; pos.push(0, -len - c1, 0); uv.push(0.5, 0);
+  const at = (ri, j) => 1 + ri * segs + (j % segs);
+  for (let j = 0; j < segs; j++) idx.push(0, at(0, j), at(0, j + 1));
+  for (let ri = 0; ri < rows.length - 1; ri++) for (let j = 0; j < segs; j++) {
+    idx.push(at(ri, j), at(ri + 1, j), at(ri + 1, j + 1), at(ri, j), at(ri + 1, j + 1), at(ri, j + 1));
+  }
+  const last = rows.length - 1;
+  for (let j = 0; j < segs; j++) idx.push(at(last, j), bottom, at(last, j + 1));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+// Tank-top jersey: a shaped body (waist, chest, back) whose top rounds over the shoulders and
+// stops at a scooped neckline. Same UV layout as the old cylinder: u = 0.5 is the front
+// center, v = 1 the collar, so the painted number and trim land in the same place.
+function jerseyGeo() {
+  const segs = 36, H = 0.5, rowsBody = 14, rowsTop = 8, n = 2.7;
+  const rows = [];
+  for (let i = 0; i <= rowsBody; i++) {
+    const t = i / rowsBody, y = t * H;
+    rows.push({
+      y,
+      w: 0.198 + 0.008 * Math.sin(t * Math.PI * 0.5) + 0.018 * smooth(0.35, 0.85, t), // waist -> chest, a gentle taper
+      df: 0.132 + 0.008 * smooth(0.4, 0.85, t),  // chest, only slightly fuller than the waist
+      db: 0.128 + 0.01 * smooth(0.45, 0.95, t),  // upper back
+      k: 1,
+    });
+  }
+  // over the shoulders: the section slopes in toward the neck, ending at the neckline opening
+  for (let i = 1; i <= rowsTop; i++) {
+    const s = i / rowsTop, th = s * Math.PI * 0.36;
+    const top = rows[rowsBody];
+    rows.push({ y: H + 0.105 * Math.sin(th / 0.72), w: top.w * Math.cos(th) ** 0.6, df: top.df * Math.cos(th) ** 2.2, db: top.db * Math.cos(th) ** 1.6, k: 1, neck: s });
+  }
+  const pos = [], uv = [], idx = [];
+  rows.forEach((r, ri) => {
+    for (let j = 0; j <= segs; j++) {
+      const u = j / segs, a = Math.PI + u * Math.PI * 2, sn = Math.sin(a), cs = Math.cos(a);
+      let x = Math.sign(sn) * Math.abs(sn) ** (2 / n) * r.w;
+      let z = Math.sign(cs) * Math.abs(cs) ** (2 / n) * (cs > 0 ? r.df : r.db);
+      let y = r.y;
+      // scoop the neckline: the front and back of the top edge dip, the shoulder straps stay high
+      if (r.neck) y -= (Math.abs(cs) ** 3) * (cs > 0 ? 0.045 : 0.02) * r.neck;
+      pos.push(x, y, z); uv.push(u, ri / (rows.length - 1));
+    }
+  });
+  for (let ri = 0; ri < rows.length - 1; ri++) for (let j = 0; j < segs; j++) {
+    const a = ri * (segs + 1) + j, b = a + segs + 1;
+    idx.push(a, a + 1, b, a + 1, b + 1, b);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  // the UV seam at the back duplicates a column: average its normals so no crease shows
+  const N = g.attributes.normal;
+  for (let ri = 0; ri < rows.length; ri++) {
+    const a = ri * (segs + 1), b = a + segs;
+    const nx = N.getX(a) + N.getX(b), ny = N.getY(a) + N.getY(b), nz = N.getZ(a) + N.getZ(b), l = Math.hypot(nx, ny, nz) || 1;
+    N.setXYZ(a, nx / l, ny / l, nz / l); N.setXYZ(b, nx / l, ny / l, nz / l);
+  }
+  return g;
+}
+
+// Sneaker footprint: half-width at z (heel at Z0, toe at Z1), narrow heel, wide forefoot, round ends.
+const SHOE_Z0 = -0.105, SHOE_Z1 = 0.2;
+function footW(z) {
+  const u = (z - SHOE_Z0) / (SHOE_Z1 - SHOE_Z0);
+  let w = 0.05 + 0.018 * smooth(0.25, 0.7, u) - 0.006 * smooth(0.85, 1, u);
+  if (u < 0.16) w *= Math.sqrt(Math.max(0, 1 - ((0.16 - u) / 0.16) ** 2));
+  if (u > 0.78) w *= Math.sqrt(Math.max(0, 1 - ((u - 0.78) / 0.22) ** 2));
+  return w;
+}
+// sole: the footprint with straight sides from y0 to y1, closed top and bottom
+function soleGeo(y0, y1, grow = 0, n = 28) {
+  const shape = new THREE.Shape();
+  const pts = [];
+  for (let i = 0; i <= n; i++) { const z = SHOE_Z0 + (SHOE_Z1 - SHOE_Z0) * (i / n); pts.push([footW(z) + grow, z]); }
+  shape.moveTo(0, -(SHOE_Z0 - grow));
+  for (const [w, z] of pts) shape.lineTo(w, -z);
+  shape.lineTo(0, -(SHOE_Z1 + grow));
+  for (let i = pts.length - 1; i >= 0; i--) shape.lineTo(-pts[i][0], -pts[i][1]);
+  const g = new THREE.ExtrudeGeometry(shape, { depth: y1 - y0, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 2, curveSegments: 4 });
+  g.rotateX(-Math.PI / 2); g.translate(0, y0, 0);
+  return g;
+}
+// upper: a smooth dome over the footprint. h(z) is its height; phi runs over the top from one side
+// to the other, so a band of it (phi0..phi1, z0..z1) makes a side panel that sits on the upper.
+function upperGeo(base, h, { grow = 1, z0 = SHOE_Z0, z1 = SHOE_Z1, phi0 = 0, phi1 = Math.PI, rows = 26, segs = 20 } = {}) {
+  const pos = [], idx = [];
+  for (let i = 0; i <= rows; i++) {
+    const z = z0 + (z1 - z0) * (i / rows), w = footW(z) * grow, hz = h(z) * (0.5 + 0.5 * grow);
+    for (let j = 0; j <= segs; j++) {
+      const ph = phi0 + (phi1 - phi0) * (j / segs);
+      pos.push(Math.cos(ph) * w, base + Math.sin(ph) * hz, z);
+    }
+  }
+  for (let i = 0; i < rows; i++) for (let j = 0; j < segs; j++) {
+    const a = i * (segs + 1) + j, b = a + segs + 1;
+    idx.push(a, a + 1, b, a + 1, b + 1, b); // outward-facing
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+
 export class PlayerModel {
   constructor() {
     this.root = new THREE.Group();
@@ -152,29 +288,49 @@ export class PlayerModel {
       mesh(new THREE.CylinderGeometry(0.118, 0.118, 0.034, 14), M.shortsTrim, thigh, 0, -0.325, 0);
       const stripe = mesh(new THREE.BoxGeometry(0.014, 0.33, 0.05), M.shortsTrim, thigh, (side === 'L' ? 1 : -1) * 0.118, -0.15, 0);
       stripe.userData.keep = true; (this.stripes = this.stripes || []).push(stripe);
-      mesh(cap(0.074, 0.12), LM, thigh, 0, -0.38, 0);
+      const o = side === 'L' ? 1 : -1; // +1 when this leg's outside is +X
+      // lower thigh below the shorts: quads in front, the teardrop just above the inner knee
+      mesh(limbGeo(0.17, t => lerp(0.08, 0.056, t ** 0.8), [
+        { t: 0.3, w: 0.35, a: 0, amp: 0.014 },
+        { t: 0.74, w: 0.18, a: -o * 0.75, amp: 0.015 },
+        { t: 0.4, w: 0.3, a: o * 1.2, amp: 0.007 },
+      ]), LM, thigh, 0, -0.29, 0);
       const knee = joint(thigh, 0, -0.44, 0);
-      mesh(new THREE.SphereGeometry(0.067, 10, 8), LM, knee);
-      mesh(cap(0.058, 0.24), LM, knee, 0, -0.19, 0);
-      mesh(new THREE.SphereGeometry(0.068, 10, 8), LM, knee, 0, -0.12, -0.022).scale.set(0.85, 1.45, 0.9); // calf
+      mesh(new THREE.SphereGeometry(0.03, 10, 8), LM, knee, 0, 0.004, 0.034).scale.set(1.1, 1.2, 0.8); // kneecap
+      // chunky muscle lumps on top of the smooth leg (low-poly on purpose, for a blocky, muscular look)
+      mesh(new THREE.SphereGeometry(0.066, 8, 6), LM, knee, 0, -0.115, -0.026).scale.set(0.88, 1.45, 0.92);      // calf
+      mesh(new THREE.SphereGeometry(0.068, 8, 6), LM, thigh, -o * 0.008, -0.36, 0.022).scale.set(0.95, 1.2, 0.85); // quad above the knee
+      // shin + calf: two calf heads (inner one bigger and lower), a lean shin, slim ankle
+      mesh(limbGeo(0.44, t => 0.055 - 0.017 * t ** 1.2, [
+        { t: 0.3, w: 0.16, a: Math.PI - o * 0.5, amp: 0.028 },
+        { t: 0.26, w: 0.14, a: Math.PI + o * 0.5, amp: 0.021 },
+        { t: 0.32, w: 0.3, a: o * 0.45, amp: 0.006 },
+      ]), LM, knee, 0, 0.03, 0); // starts inside the thigh so the knee has no seam
       mesh(new THREE.CylinderGeometry(0.061, 0.057, 0.17, 12), M.white, knee, 0, -0.33, 0);            // crew sock
       mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.022, 12), M.acc, knee, 0, -0.275, 0);             // sock stripe
       const ankle = joint(knee, 0, -0.43, 0);
-      // high-top sneaker: rounded upper, collar, sole, side panel, laces
-      const upper = mesh(cap(0.066, 0.15, 12), M.shoe, ankle, 0, -0.008, 0.045);
-      upper.rotation.x = Math.PI / 2; upper.scale.set(1.0, 1.0, 0.78);
-      mesh(new THREE.CylinderGeometry(0.067, 0.074, 0.1, 12), M.shoe, ankle, 0, 0.045, -0.012);
-      mesh(new THREE.BoxGeometry(0.146, 0.036, 0.305), M.sole, ankle, 0, -0.064, 0.045);
-      mesh(new THREE.BoxGeometry(0.149, 0.032, 0.14), M.accent, ankle, 0, -0.012, -0.02);
-      mesh(new THREE.BoxGeometry(0.05, 0.014, 0.1), M.white, ankle, 0, 0.044, 0.07).rotation.x = -0.35;
+      // high-top sneaker: outsole, midsole, a smooth upper that rises to the ankle, a contrast
+      // side panel and heel, padded collar and laces
+      const SOLE_TOP = -0.048;
+      const shoeH = z => 0.044 + 0.086 * (1 - smooth(-0.05, 0.16, z)) - 0.008 * smooth(0.15, 0.2, z); // high at the ankle, sloping down to the toe
+      mesh(soleGeo(-0.084, -0.077, 0.004), M.dark, ankle);                    // rubber outsole
+      mesh(soleGeo(-0.077, SOLE_TOP - 0.004, 0.002), M.sole, ankle);          // midsole
+      mesh(upperGeo(SOLE_TOP, shoeH), M.shoe, ankle);                          // upper
+      for (const [p0, p1] of [[0.3, 0.52], [Math.PI - 0.52, Math.PI - 0.3]]) // side stripes
+        mesh(upperGeo(SOLE_TOP, shoeH, { grow: 1.07, z0: -0.07, z1: 0.12, phi0: p0, phi1: p1, rows: 20, segs: 4 }), M.accent, ankle);
+      mesh(upperGeo(SOLE_TOP, z => shoeH(z) * 0.5, { grow: 1.08, z0: SHOE_Z0 - 0.002, z1: -0.05, phi0: 0.02, phi1: Math.PI - 0.02, rows: 8, segs: 16 }), M.accent, ankle); // heel counter
+      mesh(new THREE.CylinderGeometry(0.064, 0.068, 0.05, 18), M.shoe, ankle, 0, 0.065, -0.004); // padded ankle collar
+      for (let k = 0; k < 4; k++) {                                            // laces
+        const z = 0.0 + k * 0.03, lace = mesh(new THREE.BoxGeometry(0.046, 0.007, 0.011), M.white, ankle, 0, SOLE_TOP + shoeH(z) + 0.002, z);
+        lace.rotation.x = -0.25 - k * 0.12; lace.castShadow = false;
+      }
       this.legs[side] = { thigh, knee, ankle };
     }
 
     // torso: a little V-shaped
     const spine = this.spine = joint(hips, 0, 0.05, 0);
-    const torsoGeo = new THREE.CylinderGeometry(0.216, 0.19, 0.56, 20, 1, false, Math.PI, Math.PI * 2);
-    const torso = this.torso = mesh(torsoGeo, M.jersey, spine, 0, 0.28, 0); torso.scale.z = 0.66;
-    mesh(new THREE.SphereGeometry(0.12, 14, 8), M.skin, spine, 0, 0.555, -0.012).scale.set(1.45, 0.42, 0.78); // traps
+    this.torso = mesh(jerseyGeo(), M.jersey, spine, 0, 0, 0);
+    mesh(new THREE.SphereGeometry(0.12, 16, 10), M.skin, spine, 0, 0.545, 0.0).scale.set(1.0, 0.45, 0.85); // upper chest / traps in the neckline
     const neck = this.neck = joint(spine, 0, 0.58, 0);
     mesh(new THREE.CylinderGeometry(0.068, 0.08, 0.12, 10), M.skin, neck, 0, 0.02, 0);
     const head = this.head = joint(neck, 0, 0.2, 0.01);
@@ -215,12 +371,25 @@ export class PlayerModel {
       const inward = side === 'L' ? -1 : 1;
       const shoulder = joint(spine, sx, 0.5, 0);
       const AM = this.limbMat['arm' + side];
-      mesh(new THREE.SphereGeometry(0.083, 12, 10), M.skin, shoulder).scale.set(1.0, 1.0, 0.95); // deltoid
-      mesh(cap(0.058, 0.2), AM, shoulder, 0, -0.15, 0);
-      mesh(new THREE.SphereGeometry(0.062, 10, 8), AM, shoulder, 0, -0.12, 0.022).scale.set(0.9, 1.3, 1.0); // bicep
+      const o = side === 'L' ? 1 : -1; // +1 when this arm's outside is +X
+      mesh(new THREE.SphereGeometry(0.081, 10, 8), M.skin, shoulder, 0, 0.002, 0).scale.set(1.0, 0.98, 0.95); // deltoid (low-poly, chunky)
+      // upper arm: deltoid flowing down the outside, biceps in front, triceps behind
+      mesh(limbGeo(0.31, t => lerp(0.058, 0.042, t ** 0.9), [
+        { t: 0.08, w: 0.24, a: o * Math.PI / 2, amp: 0.024, p: 0.8 }, // deltoid
+        { t: 0.5, w: 0.19, a: 0, amp: 0.027, p: 2.2 },                 // biceps peak
+        { t: 0.36, w: 0.25, a: Math.PI - o * 0.4, amp: 0.021 },        // triceps
+      ]), AM, shoulder, 0, 0, 0);
       const elbow = joint(shoulder, 0, -0.3, 0);
-      mesh(new THREE.SphereGeometry(0.05, 8, 6), AM, elbow);
-      mesh(cap(0.049, 0.19), AM, elbow, 0, -0.14, 0);
+      // chunky muscle lumps on the upper arm
+      mesh(new THREE.SphereGeometry(0.058, 8, 6), AM, shoulder, 0, -0.145, 0.026).scale.set(0.92, 1.35, 1.0);       // biceps
+      mesh(new THREE.SphereGeometry(0.052, 8, 6), AM, shoulder, o * 0.008, -0.12, -0.026).scale.set(0.9, 1.4, 0.92); // triceps
+      mesh(new THREE.SphereGeometry(0.044, 12, 10), AM, elbow); // fills the bend
+      // forearm: thick just below the elbow, tapering to a slim wrist
+      mesh(limbGeo(0.27, t => 0.043 - 0.014 * t ** 1.2, [
+        { t: 0.18, w: 0.19, a: o * 0.6, amp: 0.018 },  // brachioradialis
+        { t: 0.25, w: 0.22, a: -o * 0.9, amp: 0.011 }, // flexors
+      ]), AM, elbow, 0, 0.02, 0);
+      mesh(new THREE.SphereGeometry(0.046, 8, 6), AM, elbow, o * 0.012, -0.07, 0.01).scale.set(0.95, 1.5, 1.0); // forearm
       const hand = joint(elbow, 0, -0.29, 0);
       mesh(new THREE.SphereGeometry(0.056, 10, 8), M.skin, hand).scale.set(0.72, 1.15, 1.0);
       const thumb = mesh(cap(0.017, 0.04, 6), M.skin, hand, inward * 0.028, -0.005, 0.035); thumb.rotation.z = inward * 0.5;
@@ -530,6 +699,15 @@ export class PlayerModel {
       }
     }
 
+    // ---- plant-and-cut: lean into sharp direction changes and sink a little on the plant ----
+    if (this.pvx === undefined) { this.pvx = s.vel.x; this.pvz = s.vel.z; }
+    const ddt = Math.max(dt, 1e-3), cax = (s.vel.x - this.pvx) / ddt, caz = (s.vel.z - this.pvz) / ddt;
+    this.pvx = s.vel.x; this.pvz = s.vel.z;
+    const cutSide = Math.cos(s.facing) * cax - Math.sin(s.facing) * caz; // push toward the body's +X
+    this.cut = damp(this.cut || 0, air ? 0 : Math.max(-1, Math.min(1, cutSide / 45)), 12, dt);
+    this.plant = damp(this.plant || 0, air ? 0 : Math.min(1, Math.hypot(cax, caz) / 50), 12, dt);
+    sideLean -= this.cut * 0.3; crouch += this.plant * 0.12;
+
     // ---- defense stance ----
     if (s.defending && !air && !s.stun) {
       crouch = 0.78; lean = 0.38; headUp = 0.25;
@@ -607,10 +785,8 @@ export class PlayerModel {
       } else if (mv.type === 'behind') {
         twist = 0.55 * k * dir; sideLean = -dir * 0.2 * k;
         legL.tz = 0.3 * k; legR.tz = -0.3 * k;
-      } else if (mv.type === 'hesi') {
-        const rise = u < 0.5;
-        crouch = rise ? 0.25 : 0.85; lean = rise ? 0.05 : 0.5; headUp = rise ? 0.1 : 0.4;
-        if (!rise) { legL.tx = -0.6; legR.tx = 0.4; legL.kx = 0.9; legR.kx = 0.6; }
+      } else if (mv.type === 'stand') { // crossover in place: sit low and switch hands, feet stay put
+        legL.tz = 0.28; legR.tz = -0.28; legL.kx = legR.kx = 0.8; twist = 0.15 * k * (mv.to === 'L' ? 1 : -1); sideLean = 0;
       } else { // crossovers / directional: plant the outside foot and push off
         const plant = dir > 0 ? legR : legL, drive = dir > 0 ? legL : legR;
         plant.tz = -dir * 0.42 * k; plant.kx = 0.9;

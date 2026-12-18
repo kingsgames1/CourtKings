@@ -5,18 +5,18 @@ import { Ball, BALL_R, GRAVITY, launchVelocity } from './ball.js';
 import { PlayerModel } from './player.js';
 
 export const TUNE = {
-  runSpeed: 5.0, ballSpeed: 4.6, accel: 32, jumpV: 4.3, jumpCD: 0.3, fullSpeed: 1.3,
+  runSpeed: 5.0, ballSpeed: 4.6, accel: 38, cutBoost: 1.9, jumpV: 4.3, jumpCD: 0.3, fullSpeed: 1.3,
   stunTime: 1.5, slapCD: 1.1, whiffSlow: 1.5, fallTime: 1.8, ankleChance: 0.08, checkHold: 2.0, checkGap: 3.1, shotClock: 12, shotClockFull: 20, slapRange: 1.3, stealReach: 0.95,
   meterTime: 0.85, layupMeterTime: 0.6, greenSize: 0.2, yellowSize: 0.3,
 };
 
 const MOVES = {
-  crossover:   { name: 'Crossover',      dur: 0.36, burst: 7.4, bounce: [0, 0.35], swap: true },
-  quickcross:  { name: 'Quick Crossover', dur: 0.26, burst: 8.4, bounce: [0, 0.38], swap: true },
-  between:     { name: 'Between the Legs', dur: 0.42, burst: 6.0, bounce: [0, 0.02], swap: true, shield: true },
-  behind:      { name: 'Behind the Back', dur: 0.44, burst: 7.0, bounce: [0, -0.32], swap: true, shield: true },
-  directional: { name: 'Directional Burst', dur: 0.34, burst: 8.0, bounce: [0, 0.42], swap: false },
-  hesi:        { name: 'Hesitation',     dur: 0.55, burst: 7.6, bounce: [0, 0.42], swap: false },
+  crossover:   { name: 'Crossover',      dur: 0.36, burst: 8.5, bounce: [0, 0.35], swap: true },
+  quickcross:  { name: 'Quick Crossover', dur: 0.26, burst: 9.6, bounce: [0, 0.38], swap: true },
+  between:     { name: 'Between the Legs', dur: 0.42, burst: 6.9, bounce: [0, 0.02], swap: true, shield: true },
+  behind:      { name: 'Behind the Back', dur: 0.44, burst: 8.0, bounce: [0, -0.32], swap: true, shield: true },
+  directional: { name: 'Directional Burst', dur: 0.34, burst: 9.2, bounce: [0, 0.42], swap: false },
+  stand:       { name: 'Crossover',      dur: 0.3,  burst: 0,   bounce: [0, 0.35], swap: true }, // Q alone: switch hands where you stand
 };
 export { MOVES };
 
@@ -509,8 +509,7 @@ export class Match {
     if (a.action === 'move') {
       const mv = a.move, u = mv.t / mv.dur;
       let k;
-      if (mv.type === 'hesi') k = u < 0.45 ? 0.05 : Math.sin((u - 0.45) / 0.55 * Math.PI) * 1.0;
-      else k = Math.sin(Math.min(1, u * 1.25) * Math.PI * 0.5 + 0.2) * (1 - u * 0.6);
+      k = Math.sin(Math.min(1, u * 1.25) * Math.PI * 0.5 + 0.2) * (1 - u * 0.6);
       tvx = mv.dir.x * mv.burst * k + mx * maxSpd * 0.3;
       tvz = mv.dir.z * mv.burst * k + mz * maxSpd * 0.3;
     }
@@ -519,7 +518,12 @@ export class Match {
       else { tvx = 0; tvz = 0; a.vel.set(0, 0, 0); }
     }
     if (a.stun > 0 || a.fall > 0) { tvx = 0; tvz = 0; }
-    const acc = a.onGround ? TUNE.accel : TUNE.accel * 0.25;
+    let acc = a.onGround ? TUNE.accel : TUNE.accel * 0.25;
+    // shifty: on a sharp cut or a stop you plant and redirect much faster than you build speed
+    if (a.onGround && a.action !== 'move') {
+      const sp = Math.hypot(a.vel.x, a.vel.z), ts = Math.hypot(tvx, tvz);
+      if (sp > 1 && (ts < 0.1 || (a.vel.x * tvx + a.vel.z * tvz) / (sp * ts) < 0.5)) acc *= TUNE.cutBoost;
+    }
     const ax = tvx - a.vel.x, az = tvz - a.vel.z, al = Math.hypot(ax, az), maxA = acc * dt * (a.action === 'move' ? 2.2 : 1);
     if (al > maxA) { a.vel.x += ax / al * maxA; a.vel.z += az / al * maxA; } else { a.vel.x = tvx; a.vel.z = tvz; }
     a.pos.x += a.vel.x * dt; a.pos.z += a.vel.z * dt;
@@ -551,7 +555,7 @@ export class Match {
     } else if (spd > 0.5) wantFace = Math.atan2(a.vel.x, a.vel.z);
     if (a.lockFacing !== null && a.lockFacing !== undefined) wantFace = a.lockFacing;
     if (a.action === 'dunk' && a.dunk && a.dunk.type === 'spin' && a.dunk.phase === 'rise') wantFace = null; // the 360 drives facing itself
-    if (wantFace !== null && a.stun <= 0 && a.fall <= 0) a.facing += angDiff(a.facing, wantFace) * Math.min(1, dt * 12);
+    if (wantFace !== null && a.stun <= 0 && a.fall <= 0) a.facing += angDiff(a.facing, wantFace) * Math.min(1, dt * 16);
 
     // dribble rhythm
     // protect the ball with a lower, quicker dribble when the defender is close
@@ -780,14 +784,14 @@ export class Match {
     const chained = a.chainT > 0;
     let type;
     const hasX = Math.abs(mx) > 0.2, back = mz > 0.2, up = mz < -0.2;
-    if (!hasX && !back && !up) type = 'hesi';
+    if (!hasX && !back && !up) type = 'stand';
     else if (hasX && (back || up)) type = 'directional';
     else if (hasX) type = chained ? 'quickcross' : 'crossover';
     else if (back) type = 'between';
     else type = 'behind';
     const def = MOVES[type];
     let dir;
-    if (type === 'hesi') dir = new THREE.Vector3(a.hoop.x - a.pos.x, 0, a.hoop.z - a.pos.z).normalize();
+    if (type === 'stand') dir = a.forward(); // no direction pressed: you don't go anywhere (burst 0)
     else dir = new THREE.Vector3(mx, 0, mz).normalize();
     // side of the body the move goes to, in local space (+x = model's left)
     const c = Math.cos(a.facing), s = Math.sin(a.facing);
@@ -873,7 +877,7 @@ export class Match {
     if (a.action === 'move') {
       const mv = a.move, u = Math.min(1, mv.t / mv.dur);
       const x0 = sideX(mv.from), x1 = sideX(mv.to);
-      const bx = mv.type === 'hesi' || mv.type === 'directional' ? x1 : mv.bounce[0], bz = mv.bounce[1];
+      const bx = mv.type === 'directional' ? x1 : mv.bounce[0], bz = mv.bounce[1];
       const top = 0.8 - low * 0.15;
       if (u < 0.5) {
         const k = u / 0.5;

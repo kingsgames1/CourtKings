@@ -248,7 +248,7 @@ export class Bot {
       const pick = Math.random();
       if (pick < 0.55) this.moveDir = perp.clone().addScaledVector(toHoop, 0.35).normalize();   // crossover / directional
       else if (pick < 0.75) this.moveDir = toHoop.clone().multiplyScalar(-1);                  // step back
-      else this.moveDir = null;                                                              // hesitation
+      else this.moveDir = null;                                                              // crossover in place
       if (this.moveDir) { c.mx = this.moveDir.x; c.mz = this.moveDir.z; this.moveHold = 0.35; } else { c.mx = 0; c.mz = 0; }
       c.dribble = true;
       if (pick >= 0.55 && pick < 0.75) { this.plan = { type: 'spot', t: a.pos.clone().addScaledVector(toHoop, -1.6) }; this.think = 0.7; }

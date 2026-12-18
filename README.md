@@ -60,7 +60,7 @@ Note: some school networks block WebSockets or unknown sites; if parties can't c
 
 **Tutorial:** the first time you press Play or Practice, the game offers a one-minute hands-on tutorial (Skip is always there). Replay it any time from *How to play* on the main menu.
 
-Dribble moves: `Q` alone = hesitation, `Q`+`A`/`D` = crossover (chain within ~0.6 s for a quick crossover), `Q`+`S` = between the legs (step back), `Q`+`W` = behind the back, `Q`+diagonal = directional burst. Between-the-legs and behind-the-back shield the ball from steals. Chaining 3+ moves next to a defender can break their ankles. With a defender close, your player drops into a low, quick protective dribble.
+Dribble moves: `Q` alone = crossover in place (you don't move), `Q`+`A`/`D` = crossover (chain within ~0.6 s for a quick crossover), `Q`+`S` = between the legs (step back), `Q`+`W` = behind the back, `Q`+diagonal = directional burst. Between-the-legs and behind-the-back shield the ball from steals. Chaining 3+ moves next to a defender can break their ankles. With a defender close, your player drops into a low, quick protective dribble.
 
 Dunks: drive inside about 3 m of the rim (not behind the backboard) and press `Space` twice quickly. Each dunk is randomly a power slam, **windmill**, **between the legs** or **360**. A defender in the air at the rim stuffs it half the time; otherwise they get **posterized** and knocked to the floor.
 
