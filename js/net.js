@@ -3,6 +3,9 @@ export class Net {
   constructor() { this.ws = null; this.handlers = {}; this.open = false; }
 
   url() {
+    // Opened as a downloaded file or from GitHub Pages (no party server there):
+    // use the online party server.
+    if (location.protocol === 'file:' || location.hostname.endsWith('github.io')) return 'wss://courtkings.pages.dev/ws';
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     return `${proto}://${location.host}/ws`;
   }
