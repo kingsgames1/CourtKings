@@ -1,0 +1,8 @@
+// The website, courtkings.pages.dev (Cloudflare Pages). Build the files, then deploy:
+//   sh build.sh && deno run -A npm:wrangler@4 pages deploy
+{
+  "name": "courtkings",
+  "pages_build_output_dir": "public",
+  "compatibility_date": "2026-11-01",
+  "durable_objects": { "bindings": [{ "name": "LOBBY", "class_name": "Lobby", "script_name": "courtkings-server" }] }
+}

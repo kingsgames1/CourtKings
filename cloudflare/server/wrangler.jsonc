@@ -1,0 +1,10 @@
+// The party server: a Worker with no public address of its own. The site (../site)
+// forwards /ws to it. Deploy: cd server && deno run -A npm:wrangler@4 deploy
+{
+  "name": "courtkings-server",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "durable_objects": { "bindings": [{ "name": "LOBBY", "class_name": "Lobby" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Lobby"] }]
+}

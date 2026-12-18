@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Court Kings 3D</title>
+<meta name="claude:search" content="Court Kings 3D is an original 3D streetball basketball game you play in the browser with the keyboard. Play 1v1 against bots or a quick match, practice shooting with a timing meter, do dribble moves, dunks and blocks, and customize your player and team. Arcade sports game with big-head players on outdoor courts.">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="loading"><div class="wordmark"><b>COURT KINGS</b><i>3D</i></div><p>Loading</p></div>
+
+<!-- ============ MAIN MENU ============ -->
+<section id="scr-main" class="screen">
+  <div class="menu-col">
+    <div class="wordmark big"><b>COURT KINGS</b><i>3D</i></div>
+    <nav class="mainnav">
+      <button class="nav primary" data-go="play">Play</button>
+      <button class="nav" data-go="practice">Practice</button>
+      <button class="nav" data-go="customize">Customize</button>
+      <button class="nav" data-go="team">My Team</button>
+      <button class="nav" data-go="settings">Settings</button>
+      <button class="nav small" data-go="tutorial">How to play</button>
+    </nav>
+    <div class="record" id="mRecord"></div>
+  </div>
+  <div class="who"><span class="lbl">Player</span><b id="mName">Player</b></div>
+</section>
+
+<!-- ============ PLAY ============ -->
+<section id="scr-play" class="screen panel-screen">
+  <div class="panel wide">
+    <header><button class="back" data-go="main">Back</button><h2>Play</h2></header>
+    <div class="cols">
+      <div class="card">
+        <h3>Versus bot</h3>
+        <p class="muted">1v1 against the computer.</p>
+        <div class="diff">
+          <button class="diffb" data-diff="easy"><span class="dot easy"></span><b>Easy</b><small>Rookie Ray</small></button>
+          <button class="diffb" data-diff="medium"><span class="dot medium"></span><b>Medium</b><small>Slick Vic</small></button>
+          <button class="diffb" data-diff="hard"><span class="dot hard"></span><b>Hard</b><small>Ace Marlo</small></button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Quick Match</h3>
+        <p class="muted">Jump straight into a 1v1 against an opponent at your level.</p>
+        <button class="btn primary" id="bQuick">Find match</button>
+        <div class="divider"></div>
+        <h3>Party <span class="tag">Online</span></h3>
+        <p class="muted">Create a party and share the code. Your friend shows up next to you. Play 1v1 against each other, or team up 2v2.</p>
+        <button class="btn" id="bCreate">Create party</button>
+        <div class="row"><input id="joinCode" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false"><button class="btn" id="bJoin">Join</button></div>
+        <p class="muted small" id="netHint"></p>
+      </div>
+      <div class="card">
+        <h3>Court</h3>
+        <div class="seg" id="sizeSeg"><button data-v="half">Half court</button><button data-v="full">Full court</button></div>
+        <p class="muted small" id="sizeNote"></p>
+        <div id="courtList" class="courtlist"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ QUICK MATCH SEARCH ============ -->
+<section id="scr-wait" class="screen panel-screen">
+  <div class="panel narrow center">
+    <h2 id="waitTitle">Searching</h2>
+    <div class="spinner"></div>
+    <p id="waitMsg" class="muted"></p>
+    <button class="btn" id="bCancelWait">Cancel</button>
+  </div>
+</section>
+
+<!-- ============ PARTY LOBBY ============ -->
+<section id="scr-party" class="screen panel-screen side">
+  <div class="panel sidepanel party">
+    <header><button class="back" id="bLeaveParty">Leave</button><h2>Party</h2></header>
+    <div class="codebox">
+      <span class="lbl">Party code</span>
+      <div class="roomcode" id="partyCode">-----</div>
+      <button class="link" id="bCopyCode">Copy code</button>
+    </div>
+    <div class="members" id="partyMembers"></div>
+    <div class="partyinfo" id="partyInfo"></div>
+    <div class="seg" id="partyMode"><button data-v="1">1v1 each other</button><button data-v="2">2v2 together</button></div>
+    <p class="muted small" id="partyModeNote"></p>
+    <button class="btn ghost" id="bPartyOutfit">Change outfit</button>
+    <div class="grow"></div>
+    <button class="btn primary big" id="bPartyStart">Start match</button>
+    <p class="muted small center-t" id="partyNote"></p>
+  </div>
+</section>
+
+<!-- ============ CUSTOMIZE ============ -->
+<section id="scr-customize" class="screen panel-screen side">
+  <div class="panel sidepanel">
+    <header><button class="back" id="bCustBack">Back</button><h2>Customize</h2></header>
+    <div id="slotTabs" class="tabs"></div>
+    <div id="itemGrid" class="grid"></div>
+    <div id="itemInfo" class="iteminfo"></div>
+  </div>
+</section>
+
+<!-- ============ TEAM ============ -->
+<section id="scr-team" class="screen panel-screen side">
+  <div class="panel sidepanel">
+    <header><button class="back" data-go="main">Back</button><h2>My Team</h2></header>
+    <div class="teamtop"><canvas id="logoCanvas" width="160" height="160"></canvas>
+      <div class="fields">
+        <label>Team name<input id="tName" maxlength="14"></label>
+        <label>Abbreviation<input id="tAbbr" maxlength="3"></label>
+        <label>Jersey number<input id="tNum" type="number" min="0" max="99"></label>
+      </div>
+    </div>
+    <div class="colors">
+      <label>Primary<input type="color" id="tPri"></label>
+      <label>Secondary<input type="color" id="tSec"></label>
+      <label>Accent<input type="color" id="tAcc"></label>
+    </div>
+    <h4>Logo shape</h4><div class="chips" id="tShape"></div>
+    <h4>Logo icon</h4><div class="chips" id="tIcon"></div>
+    <label class="inline" id="tLetterWrap">Letter<input id="tLetter" maxlength="2"></label>
+    <h4>Jersey design</h4><div class="chips" id="tDesign"></div>
+    <h4>Uniform</h4>
+    <div class="chips" id="tUni"></div>
+    <label class="check"><input type="checkbox" id="tUse"> Wear team uniform in matches</label>
+    <p class="muted small">Your team name, logo and colors appear on the scoreboard and the court.</p>
+  </div>
+</section>
+
+<!-- ============ SETTINGS ============ -->
+<section id="scr-settings" class="screen panel-screen">
+  <div class="panel narrow">
+    <header><button class="back" data-go="main">Back</button><h2>Settings</h2></header>
+    <label class="setting">Player name<input id="sName" maxlength="14"></label>
+    <label class="setting">Graphics quality
+      <select id="sQuality"><option value="low">Low (Chromebook)</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+    <label class="setting check"><input type="checkbox" id="sShadows"> Real-time shadows</label>
+    <label class="setting check"><input type="checkbox" id="sAuto"> Auto-adjust graphics if the game is slow</label>
+    <label class="setting">FPS cap
+      <select id="sFpsCap"><option value="0">Unlimited</option><option value="30">30 FPS</option><option value="60">60 FPS</option><option value="90">90 FPS</option><option value="120">120 FPS</option><option value="144">144 FPS</option></select></label>
+    <label class="setting check"><input type="checkbox" id="sFps"> Show FPS</label>
+    <label class="setting">Match length
+      <select id="sMinutes"><option value="1">1 minute</option><option value="2">2 minutes</option><option value="3">3 minutes</option><option value="5">5 minutes</option></select></label>
+    <label class="setting">Sound volume<input type="range" id="sVol" min="0" max="1" step="0.05"></label>
+    <p class="muted small">Low quality turns off shadows, lowers resolution and crowd size. School Chromebooks start on Low automatically.</p>
+    <button class="btn danger" id="bResetSave">Reset everything</button>
+  </div>
+</section>
+
+<!-- ============ HUD ============ -->
+<div id="hud" hidden>
+  <div id="scoreboard">
+    <div class="sb-side home"><i class="sb-bar" id="sbBar0"></i><img class="sb-logo" id="sbLogo0" alt=""><div class="sb-name"><b id="sbName0">HOME</b><small id="sbTeam0"></small></div><div class="sb-score" id="sbScore0">0</div><i class="poss" id="poss0"></i></div>
+    <div class="sb-mid"><div id="sbClock">2:00</div><small id="sbPhase">LIVE</small></div>
+    <div class="sb-shot" id="sbShot" title="Shot clock">12</div>
+    <div class="sb-side away"><i class="poss" id="poss1"></i><div class="sb-score" id="sbScore1">0</div><div class="sb-name"><b id="sbName1">AWAY</b><small id="sbTeam1"></small></div><img class="sb-logo" id="sbLogo1" alt=""><i class="sb-bar" id="sbBar1"></i></div>
+  </div>
+  <div id="practiceStats" hidden></div>
+  <div id="meter" hidden><div class="mz" id="meterZones"></div><div class="mtick" id="meterTick"></div></div>
+  <div id="labels"></div>
+  <div id="popup"></div>
+  <div id="feed"></div>
+  <div id="countdown"></div>
+  <div id="guide"></div>
+  <div id="fps" hidden></div>
+  <div id="tut" hidden>
+    <div class="tut-top"><span id="tutStep">1 / 5</span><button id="tutSkip" class="tut-skip">Skip tutorial</button></div>
+    <p id="tutText"></p>
+    <div class="tut-bar"><i id="tutBar"></i></div>
+    <button class="btn" id="tutNext" hidden>Next</button>
+  </div>
+  <button id="pauseBtn" title="Pause (Esc)" aria-label="Pause"><i></i><i></i></button>
+</div>
+
+<!-- ============ TUTORIAL ============ -->
+<section id="scr-tutask" class="screen panel-screen overlay">
+  <div class="panel narrow center">
+    <h2>First time?</h2>
+    <p class="muted">A quick hands-on tutorial covers moving, dribble moves, shooting and dunking. It takes about a minute.</p>
+    <button class="btn primary big" id="bTutStart">Start tutorial</button>
+    <button class="btn ghost" id="bTutSkip">Skip</button>
+  </div>
+</section>
+
+<!-- ============ PAUSE / GAME OVER ============ -->
+<section id="scr-pause" class="screen panel-screen overlay">
+  <div class="panel narrow center">
+    <h2>Paused</h2>
+    <button class="btn primary" id="bResume">Resume</button>
+    <button class="btn" id="bQuit">Quit to menu</button>
+    <p class="muted small" id="pauseNote"></p>
+  </div>
+</section>
+<section id="scr-over" class="screen panel-screen overlay">
+  <div class="panel narrow center">
+    <div id="overBanner" class="banner">Victory</div>
+    <div id="overScore" class="finalscore"></div>
+    <table id="overStats" class="stats"></table>
+    <div class="row center">
+      <button class="btn primary" id="bRematch">Rematch</button>
+      <button class="btn" id="bMenu">Main menu</button>
+    </div>
+    <p class="muted small" id="rematchNote"></p>
+  </div>
+</section>
+<div id="toast"></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
