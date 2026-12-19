@@ -46,11 +46,43 @@ function noise(dur, filterFreq, gain = 0.3, type = 'bandpass', q = 1, delay = 0,
 export const SFX = {
   bounce(strength = 1) { tone(95, 0.12, 'sine', 0.35 * Math.min(1, strength), 55); noise(0.05, 400, 0.12 * Math.min(1, strength)); },
   dribble() { tone(90, 0.09, 'sine', 0.22, 60); },
-  // net sound. clean = nothing but net: a wet "splash" swish
+  // net sound: the "swish" of the ball ripping through the net. clean = nothing but net
   swish(clean = true) {
     const c = ensure(); if (!c || volume <= 0) return;
     const t = c.currentTime;
-    // the net snapping: filtered noise sweeping from bright to soft
+    // airy noise burst through a filter that sweeps down, with a fast flutter from the net strings
+    const rip = (dur, f0, f1, gain, q, delay = 0, flutter = 0) => {
+      const s = c.createBufferSource(); s.buffer = noiseBuf;
+      const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 900;
+      const f = c.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = q;
+      f.frequency.setValueAtTime(f0, t + delay); f.frequency.exponentialRampToValueAtTime(f1, t + delay + dur);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, t + delay);
+      g.gain.exponentialRampToValueAtTime(gain, t + delay + 0.018);
+      g.gain.setValueAtTime(gain, t + delay + dur * 0.35);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + delay + dur);
+      s.connect(hp); hp.connect(f); f.connect(g);
+      if (flutter) {
+        const trem = c.createGain(); trem.gain.value = 1 - flutter / 2;
+        const lfo = c.createOscillator(), depth = c.createGain();
+        lfo.frequency.setValueAtTime(34, t + delay); lfo.frequency.linearRampToValueAtTime(18, t + delay + dur);
+        depth.gain.value = flutter / 2; lfo.connect(depth); depth.connect(trem.gain);
+        g.connect(trem); trem.connect(master); lfo.start(t + delay); lfo.stop(t + delay + dur + 0.05);
+      } else g.connect(master);
+      s.start(t + delay, Math.random()); s.stop(t + delay + dur + 0.05);
+    };
+    if (!clean) { // off the rim and in: a shorter, duller swish
+      rip(0.22, 3800, 1800, 0.3, 0.9, 0, 0.5);
+      return;
+    }
+    rip(0.3, 6200, 2600, 0.55, 0.8, 0, 0.7);     // "sshhh": the net ripping
+    rip(0.16, 9500, 5500, 0.22, 1.1, 0.01);       // crisp top end
+    noise(0.07, 700, 0.18, 'lowpass', 0.8, 0.025, 0.01); // the ball stretching the net: a soft thump
+  },
+  // the old wet "splash": bright noise sweeps plus droplet chirps
+  splash() {
+    const c = ensure(); if (!c || volume <= 0) return;
+    const t = c.currentTime;
     const sweep = (dur, f0, f1, gain, q, delay = 0) => {
       const s = c.createBufferSource(); s.buffer = noiseBuf;
       const f = c.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = q;
@@ -60,11 +92,9 @@ export const SFX = {
       g.gain.exponentialRampToValueAtTime(0.0001, t + delay + dur);
       s.connect(f); f.connect(g); g.connect(master); s.start(t + delay, Math.random()); s.stop(t + delay + dur + 0.05);
     };
-    if (!clean) { sweep(0.28, 3500, 1600, 0.16, 0.7); return; }
-    sweep(0.42, 6500, 1400, 0.34, 0.6);          // "tsshh"
-    sweep(0.3, 2400, 500, 0.22, 0.9, 0.02);       // body of the splash
-    sweep(0.12, 9000, 6000, 0.12, 1.2);           // crisp snap
-    // droplets: tiny upward chirps scattered through the splash
+    sweep(0.42, 6500, 1400, 0.34, 0.6);
+    sweep(0.3, 2400, 500, 0.22, 0.9, 0.02);
+    sweep(0.12, 9000, 6000, 0.12, 1.2);
     for (let i = 0; i < 7; i++) {
       const d = 0.03 + Math.random() * 0.22, f = 900 + Math.random() * 900;
       const o = c.createOscillator(), g = c.createGain();
@@ -84,7 +114,7 @@ export const SFX = {
   whistle() { tone(2100, 0.5, 'square', 0.06); tone(2300, 0.5, 'square', 0.04); },
   buzzer() { tone(180, 0.9, 'sawtooth', 0.18); tone(184, 0.9, 'square', 0.1); },
   beep(hi) { tone(hi ? 1320 : 880, 0.15, 'square', 0.1); },
-  cheer(big = 1) { noise(1.4, 1500, 0.12 * big, 'bandpass', 0.4, 0, 0.25); noise(1.1, 3000, 0.06 * big, 'bandpass', 0.6, 0.1, 0.3); },
+  cheer(big = 1, delay = 0) { noise(1.4, 1500, 0.12 * big, 'bandpass', 0.4, delay, 0.25); noise(1.1, 3000, 0.06 * big, 'bandpass', 0.6, delay + 0.1, 0.3); },
   crack() { // bone-crunching ankle breaker
     noise(0.04, 3800, 0.5, 'highpass', 0.7);
     noise(0.05, 2600, 0.45, 'highpass', 0.7, 0.05);

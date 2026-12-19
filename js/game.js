@@ -3,11 +3,16 @@ import * as THREE from '../vendor/three.module.min.js';
 import { HOOP, HOOP2, MID_X, RIM_R, BOUNDS, BOARD, CHECK_SPOT, THREE_R, isThree, distToHoop, inBounds, setLayout, toFrame, pastHalf, DEEP_D, DEEP_GREEN } from './court.js';
 import { Ball, BALL_R, GRAVITY, launchVelocity } from './ball.js';
 import { PlayerModel } from './player.js';
+const _hold = new THREE.Vector3(); // scratch for the ball hand-off blend
 
 export const TUNE = {
   runSpeed: 5.0, ballSpeed: 4.6, accel: 38, cutBoost: 1.9, jumpV: 4.3, jumpCD: 0.3, fullSpeed: 1.3,
-  stunTime: 1.5, slapCD: 1.1, whiffSlow: 1.5, fallTime: 1.8, ankleChance: 0.08, checkHold: 2.0, checkGap: 3.1, shotClock: 12, shotClockFull: 20, slapRange: 1.3, stealReach: 0.95,
+  stunTime: 1.5, slapCD: 1.1, whiffSlow: 1.0, fallTime: 1.8, ankleChance: 0.08, checkHold: 2.0, checkGap: 3.1, shotClock: 12, shotClockFull: 20, slapRange: 1.3, stealReach: 0.95,
   meterTime: 0.85, layupMeterTime: 0.6, greenSize: 0.2, yellowSize: 0.3,
+  // chaining: a move started late in the last one (or right after it) is "smooth" and builds the combo
+  chainLate: 0.25, comboMax: 5, comboBurst: 0.07, gassedCD: 0.9,
+  // defense
+  stanceAccel: 1.55, bumpRange: 0.95, bumpSlow: 0.35,
 };
 
 const MOVES = {
@@ -35,6 +40,7 @@ export class Athlete {
     this.hasBall = false; this.ballHand = 'R';
     this.action = null; this.actionT = 0;
     this.shot = null; this.move = null; this.slapHit = false;
+    this.lastMove = null; this.repeat = 0; this.looseT = 0; this.bumpT = 0; this.smooth = false;
     this.stun = 0; this.slapCD = 0; this.moveCD = 0; this.chainT = 0; this.combo = 0; this.slowT = 0; this.landT = 0; this.pickupLock = 0; this.jumpCD = 0;
     this.defending = false; this.dribblePhase = 0; this.needsClear = false;
     this.speedMul = 1; this.remote = false; this.lockFacing = null;
@@ -360,7 +366,8 @@ export class Match {
     a.slapCD = Math.max(0, a.slapCD - dt); a.moveCD = Math.max(0, a.moveCD - dt);
     a.chainT = Math.max(0, a.chainT - dt); a.slowT = Math.max(0, a.slowT - dt);
     a.landT = Math.max(0, a.landT - dt); a.jumpCD = Math.max(0, a.jumpCD - dt); a.pickupLock = Math.max(0, a.pickupLock - dt);
-    if (a.chainT <= 0) a.combo = 0;
+    a.looseT = Math.max(0, a.looseT - dt); a.bumpT = Math.max(0, a.bumpT - dt);
+    if (a.chainT <= 0) { a.combo = 0; a.repeat = 0; a.lastMove = null; }
 
     let mx = c.mx, mz = c.mz;
     const tipLive = this.phase === 'tip' && this.tossAt >= 0;
@@ -416,10 +423,11 @@ export class Match {
     if (a.action === 'shoot' || a.action === 'layup') {
       const sh = a.shot;
       a.actionT += dt;
+      if (!sh.released && sh.wBase !== undefined) this.updateContest(a, sh);
       if (!sh.released) {
         sh.phase += dt / sh.time;
         sh.meter = sh.phase <= 1 ? sh.phase : Math.max(0, 2 - sh.phase); // up to the top, then back down
-        if (a.actionT >= sh.jumpAt && a.onGround && !sh.jumped) { a.vy = a.action === 'layup' ? 3.6 : 3.9; sh.jumped = true; this.emit('jump', { id: a.id }); }
+        if (a.actionT >= sh.jumpAt && a.onGround && !sh.jumped) { a.vy = a.action === 'layup' ? 3.6 : 3.9; sh.jumped = true; a.lastJumpT = this.time; this.emit('jump', { id: a.id }); }
         const remoteRel = c.rel !== null && c.rel !== undefined;
         const releaseNow = a.remote ? (remoteRel || sh.phase >= 2.3) : (!c.shoot || sh.phase >= 2);
         if (releaseNow) {
@@ -448,12 +456,18 @@ export class Match {
           const toOpp = new THREE.Vector3(opp.pos.x - a.pos.x, 0, opp.pos.z - a.pos.z).normalize();
           const fwd = new THREE.Vector3(a.hoop.x - a.pos.x, 0, a.hoop.z - a.pos.z).normalize();
           if (d < 1.9 && toOpp.dot(fwd) > 0.2) {
-            if (a.combo >= 3 && d < 1.5 && opp.slowT <= 0) { opp.slowT = 0.95; opp.vel.multiplyScalar(0.2); this.emit('ankles', { id: opp.id }); }
-            else { opp.slowT = Math.max(opp.slowT, 0.4); this.emit('shake', { id: opp.id }); }
+            // did the defender bite? (shuffling the other way, or reaching in)
+            const lat = opp.vel.x * mv.dir.x + opp.vel.z * mv.dir.z;
+            const bit = lat < -0.8 || (opp.action === 'slap' && !opp.slapHit);
+            const k = a.combo * (mv.smooth ? 1 : 0.5);
+            if (mv.smooth && a.combo >= 4 && bit && d < 1.6 && opp.fall <= 0 && opp.onGround) this.knockDown(opp, a);
+            // giving a step of space (staying ~1.5 m off) is the counter to a combo
+            else if (k >= 3 && d < 1.45 && opp.slowT < 0.9 && Math.random() < (bit ? 0.75 : 0.45)) { opp.slowT = 0.95; opp.vel.multiplyScalar(0.2); this.emit('ankles', { id: opp.id }); }
+            else { opp.slowT = Math.max(opp.slowT, 0.25 + 0.08 * k + (bit ? 0.25 : 0)); this.emit('shake', { id: opp.id }); }
           }
         }
       }
-      if (mv.t >= mv.dur) { a.action = null; a.move = null; }
+      if (mv.t >= mv.dur) { a.action = null; a.move = null; a.moveEndT = this.time; a.dribblePhase = 0; } // ball is back in the hand at the top
     }
 
     // --- slap ---
@@ -517,8 +531,27 @@ export class Match {
       if (a.dunk.phase === 'rise') { tvx = a.dunk.vx; tvz = a.dunk.vz; a.vel.x = tvx; a.vel.z = tvz; }
       else { tvx = 0; tvz = 0; a.vel.set(0, 0, 0); }
     }
+    // body-up: a defender set in front cuts off a straight-line drive (dribble moves still get around)
+    if (a.hasBall && a.action === null && this.phase === 'live' && a.onGround) {
+      for (const d of this.athletes) {
+        if (d.team === a.team || d.stun > 0 || d.fall > 0 || !d.onGround || d.lobby || d.slowT > 0.3) continue; // shaken: can't set his feet
+        const dx = d.pos.x - a.pos.x, dz = d.pos.z - a.pos.z, dd = Math.hypot(dx, dz), ts = Math.hypot(tvx, tvz);
+        if (dd > TUNE.bumpRange || ts < 1) continue;
+        const into = (dx * tvx + dz * tvz) / (dd * ts);
+        if (into > 0.55) {
+          // slow down and get bumped off line
+          const k = TUNE.bumpSlow + (1 - TUNE.bumpSlow) * (1 - into) * 0.8;
+          tvx *= k; tvz *= k;
+          const px = -dz / dd, pz = dx / dd, side = (px * tvx + pz * tvz) >= 0 ? 1 : -1;
+          tvx += px * side * 1.2; tvz += pz * side * 1.2;
+          if (a.bumpT <= 0) { a.bumpT = 0.7; this.emit('bump', { id: d.id, victim: a.id }); }
+          break;
+        }
+      }
+    }
     if (a.stun > 0 || a.fall > 0) { tvx = 0; tvz = 0; }
     let acc = a.onGround ? TUNE.accel : TUNE.accel * 0.25;
+    if (a.defending && a.onGround && !a.hasBall) acc *= TUNE.stanceAccel; // defensive slides: quick feet to mirror the handler
     // shifty: on a sharp cut or a stop you plant and redirect much faster than you build speed
     if (a.onGround && a.action !== 'move') {
       const sp = Math.hypot(a.vel.x, a.vel.z), ts = Math.hypot(tvx, tvz);
@@ -609,10 +642,14 @@ export class Match {
       const toOpp = new THREE.Vector3(opp.pos.x - a.pos.x, 0, opp.pos.z - a.pos.z).normalize();
       if (od < 1.8 && toOpp.dot(toHoop) > 0.1) contested = od < 1.0 ? 2 : 1;
     }
-    if (contested === 1) w *= 0.75; else if (contested === 2) w *= 0.55; // a hand in your face matters
     const spd = Math.hypot(a.vel.x, a.vel.z);
     if (spd > 3 && !layup) w *= 0.75; // shooting on the run is harder
+    // a shot right out of a smooth combo (space created) is a little easier
+    if (a.smooth && a.combo >= 2 && a.chainT > 0 && !layup) w *= 1.12;
     if (d >= DEEP_D) w = Math.min(w, DEEP_GREEN); // half-court range: tiny green
+    const wBase = w;
+    contested = this.contestLevel(a);
+    w *= [1, 0.75, 0.55, 0.32][contested]; // a hand in your face matters
     const g0 = 1 - w, y0 = Math.max(0.12, g0 - TUNE.yellowSize);
     const toHoop = new THREE.Vector3(H.x - a.pos.x, 0, H.z - a.pos.z).normalize();
     const perp = new THREE.Vector3(-toHoop.z, 0, toHoop.x);
@@ -620,9 +657,38 @@ export class Match {
     a.shot = {
       meter: 0, phase: 0, time: layup ? TUNE.layupMeterTime : TUNE.meterTime, g0, y0,
       released: false, jumped: !a.onGround, jumpAt: layup ? 0.12 : 0.2, dist: d, three, layup, contested,
-      drift: (a.vel.x * perp.x + a.vel.z * perp.z), layDir: toHoop.clone(),
+      drift: (a.vel.x * perp.x + a.vel.z * perp.z), layDir: toHoop.clone(), wBase,
     };
     this.emit('shotStart', { id: a.id, contested });
+  }
+
+  // how hard is this shot being contested right now? Close, in front and especially in the air
+  contestLevel(a) {
+    const H = a.hoop;
+    const toHoop = new THREE.Vector3(H.x - a.pos.x, 0, H.z - a.pos.z).normalize();
+    let best = 0;
+    for (const d of this.athletes) {
+      if (d.team === a.team || d.stun > 0 || d.fall > 0 || d.lobby) continue;
+      const od = hdist(a.pos, d.pos);
+      if (od > 1.9) continue;
+      const dot = ((d.pos.x - a.pos.x) * toHoop.x + (d.pos.z - a.pos.z) * toHoop.z) / Math.max(od, 1e-3);
+      if (dot < -0.2) continue; // from behind doesn't bother the shot
+      let lvl = od < 1.05 ? 2 : 1;
+      if (!d.onGround && od < 1.35) lvl = 3; // hand right in the face
+      best = Math.max(best, lvl);
+    }
+    return best;
+  }
+
+  updateContest(a, sh) {
+    const lvl = this.contestLevel(a);
+    if (lvl > sh.contested) {
+      sh.contested = lvl;
+      this.emit('contest', { id: a.id, level: lvl });
+    }
+    const f = [1, 0.75, 0.55, 0.32][sh.contested];
+    const w = sh.wBase * f;
+    sh.g0 = 1 - w; sh.y0 = Math.max(0.12, sh.g0 - TUNE.yellowSize);
   }
 
   releaseShot(a, m, late = false) {
@@ -659,7 +725,8 @@ export class Match {
     a.hasBall = false; ball.owner = null;
     ball.pos.copy(p0);
     ball.vel.copy(launchVelocity(p0, target, T));
-    ball.shot = { shooter: a, points: sh.three ? 3 : 2, valid: !a.needsClear || this.mode === 'practice', quality: q, touched: false, t: 0, make };
+    // a green release is nothing but net; a lucky yellow make rolls in off the rim
+    ball.shot = { shooter: a, points: sh.three ? 3 : 2, valid: !a.needsClear || this.mode === 'practice', quality: q, touched: false, t: 0, make, rattle: make && q !== 'green' };
     ball.ghost = make; // guaranteed makes don't clip the rim or the board
     ball.denyScore = !make;
     a.pickupLock = 0.55;
@@ -740,7 +807,7 @@ export class Match {
 
   // where hands should go this frame (used by the model's arm IK)
   computeIK(a) {
-    const ik = a.ik; ik.R = ik.L = null; ik.rim = false;
+    const ik = a.ik; ik.R = ik.L = null; ik.rim = false; ik.fast = false;
     const ball = this.ball;
     const c = Math.cos(a.facing), s = Math.sin(a.facing);
     const rot = (x, y, z) => new THREE.Vector3(x * c + z * s, y, -x * s + z * c);
@@ -776,12 +843,14 @@ export class Match {
     const out = hand === 'R' ? -1 : 1;
     const target = h > 0.45 ? bp.clone().add(new THREE.Vector3(0, 0.12, 0)).add(rot(out * 0.02, 0, -0.03))
                             : new THREE.Vector3(bp.x, a.pos.y + 0.57, bp.z).add(rot(out * 0.02, 0, -0.03));
-    ik[hand] = target;
+    ik[hand] = target; ik.fast = true; // dribble hand stays glued to the ball
     if (a.action === 'slap' || a.stun > 0 || !a.onGround) { ik.R = null; ik.L = null; ik[a.ballHand] = bp.clone().add(new THREE.Vector3(0, 0.1, 0)); }
   }
 
   startMove(a, mx, mz, opp) {
     const chained = a.chainT > 0;
+    // smooth = started in the back half of the last move or right after it ends
+    const smooth = chained && (a.action === 'move' || this.time - (a.moveEndT ?? -9) < TUNE.chainLate);
     let type;
     const hasX = Math.abs(mx) > 0.2, back = mz > 0.2, up = mz < -0.2;
     if (!hasX && !back && !up) type = 'stand';
@@ -800,14 +869,24 @@ export class Match {
     let toSide = def.swap ? (fromSide === 'R' ? 'L' : 'R') : fromSide;
     if (type === 'crossover' || type === 'quickcross') toSide = localX >= 0 ? 'L' : 'R';
     if (type === 'crossover' && toSide === fromSide) toSide = fromSide; // dribble move to same side: still a hard step
+    // the same move over and over isn't a combo: it's a loose handle (easier to strip)
+    const same = chained && a.lastMove === type && type !== 'directional';
+    a.repeat = same ? a.repeat + 1 : 0;
+    if (!chained) a.combo = 1;
+    else if (!same) a.combo = Math.min(TUNE.comboMax, a.combo + 1);
+    if (a.repeat >= 2) a.looseT = 0.6;
+    a.lastMove = type;
+    const lvl = (a.combo - 1) * (smooth && !same ? 1 : 0.4);
+    const burst = def.burst * (1 + TUNE.comboBurst * lvl);
+    const dur = def.dur * (1 - 0.045 * lvl); // smooth chains get quicker
     a.action = 'move'; a.actionT = 0;
-    a.move = { type, t: 0, dur: def.dur, burst: def.burst, dir, side: localX >= 0 ? 1 : -1, from: fromSide, to: toSide, bounce: def.bounce, shield: !!def.shield, hitDone: false };
+    a.move = { type, t: 0, dur, burst, dir, side: localX >= 0 ? 1 : -1, from: fromSide, to: toSide, bounce: def.bounce, shield: !!def.shield, hitDone: false, smooth: smooth && !same };
     a.ballHand = toSide;
-    a.combo = chained ? a.combo + 1 : 1;
-    a.chainT = def.dur + 0.6;
-    a.moveCD = a.combo >= 4 ? 1.0 : 0;
-    if (a.combo >= 4) { a.combo = 0; a.chainT = 0; }
-    this.emit('move', { id: a.id, name: def.name, combo: a.combo });
+    a.chainT = dur + 0.55;
+    a.moveCD = 0;
+    a.smooth = smooth && !same;
+    if (a.combo >= TUNE.comboMax) { a.moveCD = dur + TUNE.gassedCD; a.chainT = 0; } // finisher: then you need a breather
+    this.emit('move', { id: a.id, name: def.name, combo: a.combo, smooth: smooth && !same, sloppy: a.repeat >= 2 });
     if (opp && opp.action === 'slap' && !opp.slapHit && opp.fall <= 0 && hdist(a.pos, opp.pos) < 2.3 && Math.random() < TUNE.ankleChance) this.knockDown(opp, a);
   }
 
@@ -825,8 +904,14 @@ export class Match {
       const reach = Math.hypot(bp.x - a.pos.x, bp.z - a.pos.z);
       const shielded = opp.action === 'move' && opp.move.shield && opp.move.t < opp.move.dur * 0.85;
       const shooting = opp.action === 'shoot' || opp.action === 'layup';
-      if (shielded || (reach > TUNE.stealReach && !shooting)) hit = false;
-      else if (!shooting && Math.random() > 0.55) hit = false; // got a piece of nothing: still a whiff
+      // which side is the ball on? reaching at the near hand works, reaching across the body doesn't
+      const c = Math.cos(opp.facing), s = Math.sin(opp.facing);
+      const ballLocalX = (bp.x - opp.pos.x) * c - (bp.z - opp.pos.z) * s;
+      const defLocalX = (a.pos.x - opp.pos.x) * c - (a.pos.z - opp.pos.z) * s;
+      const nearSide = Math.sign(ballLocalX) === Math.sign(defLocalX) || Math.abs(defLocalX) < 0.25;
+      const chance = opp.looseT > 0 ? 0.9 : (nearSide ? 0.7 : 0.3) - (opp.dribbleLow || 0) * 0.15;
+      if (shielded || (reach > TUNE.stealReach + (opp.looseT > 0 ? 0.2 : 0) && !shooting)) hit = false;
+      else if (!shooting && Math.random() > chance) hit = false; // got a piece of nothing: still a whiff
       else steal = true;
     }
     if (!hit) { a.slowT = Math.max(a.slowT, TUNE.whiffSlow); this.emit('whiff', { id: a.id }); return; }
@@ -899,7 +984,16 @@ export class Match {
     const ball = this.ball;
     if (this.phase === 'tip' && this.tossAt < 0) { this.refBallPos(ball.pos); ball.vel.set(0, 0, 0); ball.sync(); return; }
     if (ball.owner) {
-      this.ballHoldPos(ball.owner, ball.pos);
+      // when what the handler is doing changes (move, chained move, shot, catch), ease the ball
+      // from where it was instead of snapping; the new path starts right away, only the offset fades
+      const o = ball.owner, prev = _hold.copy(ball.pos);
+      this.ballHoldPos(o, ball.pos);
+      if (ball.hk !== o || ball.ha !== o.action || ball.hm !== o.move) {
+        ball.hk = o; ball.ha = o.action; ball.hm = o.move;
+        ball.hoff = (ball.hoff || new THREE.Vector3()).copy(prev).sub(ball.pos);
+        if (ball.hoff.lengthSq() > 1.44) ball.hoff.set(0, 0, 0); // a teleport (check ball, reset): no blend
+      }
+      if (ball.hoff && ball.hoff.lengthSq() > 1e-6) { ball.pos.add(ball.hoff); ball.hoff.multiplyScalar(Math.exp(-dt * 22)); }
       ball.mesh.rotation.x += dt * 6;
       ball.sync();
       return;
@@ -943,12 +1037,14 @@ export class Match {
         const hp = d.localToWorld(0, 0, 0.18);
         const dxz = Math.hypot(ball.pos.x - hp.x, ball.pos.z - hp.z);
         const dy = ball.pos.y - handY;
-        if (dxz < 0.3 && dy < 0.22 && dy > -0.45 && distToHoop(ball.pos.x, ball.pos.z, ball.shot.shooter.hoop) > 0.8) {
+        if (dxz < 0.38 && dy < 0.26 && dy > -0.5 && distToHoop(ball.pos.x, ball.pos.z, ball.shot.shooter.hoop) > 0.8) {
           // one roll per defender per shot: a hand near the ball blocks it about half the time
           const tried = ball.shot.blockTried || (ball.shot.blockTried = new Set());
           if (tried.has(d)) continue;
           tried.add(d);
-          if (Math.random() > 0.5) continue;
+          // a well-timed jump (going up with the shooter) blocks it more often
+          const timed = Math.abs((d.lastJumpT ?? -9) - (ball.shot.shooter.lastJumpT ?? -9)) < 0.35 || d.vy > 0;
+          if (Math.random() > (timed ? 0.55 : 0.35)) continue;
           const away = new THREE.Vector3(ball.pos.x - d.pos.x, 0, ball.pos.z - d.pos.z);
           if (away.lengthSq() < 1e-4) away.set(-1, 0, 0);
           away.normalize();
@@ -1022,7 +1118,8 @@ export class Match {
     const ball = this.ball;
     let s = ball.shot;
     const hoopIdx = ball.scoredHoop === HOOP2 ? 1 : 0;
-    this.emit('swish', { clean: s ? !s.touched : false, hoop: hoopIdx, three: !!(s && s.points === 3) });
+    const clean = !!(s && !s.touched && !s.rattle && s.quality !== 'dunk');
+    this.emit('swish', { clean, rattle: !!(s && s.rattle), hoop: hoopIdx, three: !!(s && s.points === 3) });
     if (s && s.shooter.hoop !== ball.scoredHoop) { ball.shot = null; s = null; } // wrong basket: doesn't count
     if (!s) return;
     ball.shot = null;
@@ -1032,7 +1129,7 @@ export class Match {
       const P = this.practice; P.made++; if (s.points === 3) P.m3++; else P.m2++;
       P.streak++; P.best = Math.max(P.best, P.streak);
       a.stats.fgm++; if (s.points === 3) a.stats.tpm++;
-      this.emit('score', { id: a.id, pts: s.points, practice: true, quality: s.quality, dunkType: s.dunkType, poster: s.poster });
+      this.emit('score', { id: a.id, pts: s.points, practice: true, quality: s.quality, dunkType: s.dunkType, poster: s.poster, clean: !s.touched && !s.rattle });
       return;
     }
     if (this.phase === 'over') return;
@@ -1041,7 +1138,7 @@ export class Match {
     } else {
       this.score[a.team] += s.points;
       a.stats.pts += s.points; a.stats.fgm++; if (s.points === 3) a.stats.tpm++;
-      this.emit('score', { id: a.id, pts: s.points, quality: s.quality, dunkType: s.dunkType, poster: s.poster });
+      this.emit('score', { id: a.id, pts: s.points, quality: s.quality, dunkType: s.dunkType, poster: s.poster, clean: !s.touched && !s.rattle });
     }
     if (this.buzzerPending) { this.endRegulation(); if (this.phase === 'over') return; }
     if (this.overtime && s.valid) { this.finish(); return; }

@@ -522,11 +522,11 @@ function startPractice(quiet) {
 const tut = { on: false, step: 0, t: 0, prog: 0, done: false };
 const TUT = [
   { kb: () => `Move with ${kb('up')}${kb('left')}${kb('down')}${kb('right')} or the arrow keys.`, touch: 'Drag the stick on the left to move.' },
-  { kb: () => `Press ${kb('move')} for a dribble move. Hold ${kb('left')} or ${kb('right')} with it to cross over.`, touch: 'Tap <b>Move</b> for a dribble move. Push the stick sideways with it to cross over.' },
+  { kb: () => `Press ${kb('move')} for a dribble move. Hold ${kb('left')} or ${kb('right')} with it to cross over. Chain different moves back to back for a combo.`, touch: 'Tap <b>Move</b> for a dribble move. Push the stick sideways with it to cross over. Chain different moves back to back for a combo.' },
   { kb: () => `Hold ${kb('shoot')} to shoot and let go when the meter is at the top, in the <b style="color:#38d878">green</b>.`, touch: 'Hold <b>Shoot</b> and let go when the meter is at the top, in the <b style="color:#38d878">green</b>.' },
   { kb: () => `Run at the rim and press ${kb('jump')} twice quickly to dunk. ${kb('reset')} gets the ball back.`, touch: 'Run at the rim and tap <b>Jump</b> twice quickly to dunk. <b>Ball</b> gets the ball back.' },
-  { kb: () => `On defense, ${kb('slapD')} slaps for a steal and ${kb('jump')} blocks. A missed slap slows you down, and reaching in during a dribble move can put you on the floor.`,
-    touch: 'On defense, <b>Steal</b> slaps for the ball and <b>Jump</b> blocks. A missed slap slows you down, and reaching in during a dribble move can put you on the floor.', card: true },
+  { kb: () => `On defense, stay in front to cut off the drive. Jump with the shooter to contest or block, and ${kb('slapD')} reaches for a steal (go for the ball side). A missed slap slows you down, and biting on a combo can put you on the floor.`,
+    touch: 'On defense, stay in front to cut off the drive. <b>Jump</b> with the shooter to contest or block, and <b>Steal</b> reaches for the ball (go for the ball side). A missed slap slows you down, and biting on a combo can put you on the floor.', card: true },
 ];
 function askTutorial(next) { tut.next = next; show('tutask'); }
 function finishTutorial(skipped) {
@@ -632,8 +632,8 @@ function feed(text, color = '#fff') {
   f.appendChild(d); setTimeout(() => d.remove(), 1600);
   while (f.children.length > 3) f.firstChild.remove();
 }
-function moveFeed(text) { // dribble move names go in the corner, not the middle of the screen
-  const f = $('moveFeed'); const d = document.createElement('div'); d.className = 'mf'; d.textContent = text;
+function moveFeed(text, color) { // dribble move names go in the corner, not the middle of the screen
+  const f = $('moveFeed'); const d = document.createElement('div'); d.className = 'mf'; d.textContent = text; if (color) d.style.color = color;
   f.appendChild(d); setTimeout(() => d.remove(), 1300);
   while (f.children.length > 3) f.firstChild.remove();
 }
@@ -665,7 +665,10 @@ function handleEvents(list, localId) {
         if (mine(e.id)) popup(e.quality === 'green' ? 'PERFECT!' : e.quality === 'yellow' ? 'GOOD' : (e.late ? 'TOO LATE' : 'TOO EARLY'), e.quality === 'green' ? '#39ff6a' : e.quality === 'yellow' ? '#ffd23f' : '#ff4a3a');
         break;
       case 'swish': {
-        SFX.swish(e.clean !== false); netAnim = 1; animHoop = e.hoop || 0;
+        netAnim = 1; animHoop = e.hoop || 0;
+        if (e.clean) { SFX.swish(true); SFX.splash(); }                     // nothing but net: swish + splash
+        else if (e.rattle) { SFX.rim(); rimAnim = 0.6; setTimeout(() => SFX.swish(false), 110); } // off the rim and in
+        else SFX.swish(false);
         const H = court && (court.hoops[animHoop] || court.hoop);
         if (H && e.three) { // water only on made threes
           const p = H.net.getWorldPosition(new THREE.Vector3());
@@ -675,16 +678,16 @@ function handleEvents(list, localId) {
         break;
       }
       case 'score':
-        SFX.cheer(e.pts === 3 ? 1.3 : 1);
+        SFX.cheer(e.pts === 3 ? 1.3 : 1, e.quality === 'dunk' ? 0 : 0.28); // let the swish be heard first
         if (e.quality === 'dunk') {
           const DUNKS = { windmill: 'Windmill!', legs: 'Between the legs!', spin: '360 slam!', power: 'Slam dunk!' };
           popup(e.poster ? 'Posterized!' : (DUNKS[e.dunkType] || 'Slam dunk!'), ours(e.id) ? '#ff8a1f' : '#29d9ff');
           feed(e.poster ? `${DUNKS[e.dunkType] || 'Slam dunk'} +2` : '+2', '#fff');
         }
-        else if (e.practice) feed(`+${e.pts}`, '#39ff6a');
+        else if (e.practice) feed(e.clean ? `SWISH! +${e.pts}` : `+${e.pts}`, '#39ff6a');
         else popup(`+${e.pts}`, ours(e.id) ? '#ffd23f' : '#29d9ff');
         if (!mine(e.id) && ours(e.id)) feed(`${nameOf(e.id)} scores`, '#38d878');
-        if (e.quality === 'green' && !e.practice) feed('Splash', '#38d878');
+        if (e.clean && e.quality !== 'dunk' && !e.practice) feed('SWISH!', '#38d878');
         break;
       case 'rim': SFX.rim(); break;
       case 'dunk': SFX.board(); SFX.rim(); SFX.cheer(1.5); rimAnim = 1; netAnim = 1; animHoop = e.hoop || 0; break;
@@ -701,8 +704,7 @@ function handleEvents(list, localId) {
       case 'whiff': SFX.whiff(); if (mine(e.id)) feed('MISSED THE SLAP – slowed!', '#ff8a8a'); break;
       case 'anklesBroken':
         SFX.crack(); SFX.roar(); m.excite = 2.2;
-        popup('ANKLES BROKEN!', ours(e.by) ? '#ff8a1f' : '#ff4a3a');
-        feed(`${nameOf(e.id)} hit the floor`, '#fff');
+        moveFeed(ours(e.by) ? `ANKLES BROKEN! ${nameOf(e.id)} hit the floor` : 'Your ankles got broken', ours(e.by) ? '#ff8a1f' : '#ff4a3a');
         break;
       case 'out':
         SFX.whistle();
@@ -711,8 +713,20 @@ function handleEvents(list, localId) {
         if (e.reason === 'shotclock') SFX.buzzer();
         feed(`${nameOf(e.to)}'s ball`, '#fff');
         break;
-      case 'move': SFX.move(); if (mine(e.id)) moveFeed(e.combo > 1 ? `${e.name} ×${e.combo}` : e.name); break;
-      case 'ankles': popup('ANKLES BROKEN!', '#ff8a1f'); SFX.cheer(1.2); break;
+      case 'move':
+        SFX.move();
+        if (mine(e.id)) {
+          moveFeed(e.combo > 1 ? `${e.name} ×${e.combo}${e.smooth ? ' · SMOOTH' : ''}` : e.name, e.smooth && e.combo > 1 ? '#39ff6a' : '#fff');
+          if (e.sloppy) moveFeed('Same move again: loose handle!', '#ff8a8a');
+          else if (e.combo === 5) moveFeed('COMBO FINISHER', '#ff8a1f');
+        }
+        break;
+      case 'bump': SFX.slap(); if (ours(e.id)) moveFeed('Cut him off', '#39ff6a'); else if (mine(e.victim)) moveFeed('Bumped. Use a move to get by', '#ff8a8a'); break;
+      case 'contest':
+        if (mine(e.id)) feed(e.level >= 3 ? 'SMOTHERED' : e.level === 2 ? 'Heavily contested' : 'Contested', '#ff8a8a');
+        else if (ours(e.id) === false && e.level >= 2) feed(e.level >= 3 ? 'Hand in his face!' : 'Good contest', '#39ff6a');
+        break;
+      case 'ankles': SFX.cheer(1.2); moveFeed(ours(e.id) ? 'Your ankles got shook' : 'ANKLES!', ours(e.id) ? '#ff4a3a' : '#ff8a1f'); break;
       case 'clear': if (mine(e.id)) feed('TAKE IT BACK! Clear past the arc', '#ff8a8a'); break;
       case 'cleared': if (mine(e.id)) feed('CLEARED – you can score', '#39ff6a'); break;
       case 'noClear': popup('NO CLEAR – NO BASKET', '#ff4a3a'); break;
@@ -1085,10 +1099,11 @@ function updateHUD(dt) {
       <div>${kb('up')}${kb('left')}${kb('down')}${kb('right')}move · ${kb('jump')}jump · ${kb('jump')}×2 near rim = DUNK</div>
       <div>${kb('shoot')}hold, release in the <b style="color:#38d878">green</b> at the top to shoot</div>
       <div>${kb('move')}dribble move: alone=crossover in place · +${keyName(keyOf('left'))}/${keyName(keyOf('right'))}=crossover · +${keyName(keyOf('down'))}=between legs · +${keyName(keyOf('up'))}=behind back · diagonal=burst</div>
+      <div>chain <b>different</b> moves back to back for a combo: faster, longer bursts, ankle breakers</div>
       <div>${twos ? kb('pass') + 'pass to teammate · ' : ''}${kb('slapO')}slap defender${app.mode === 'practice' ? ' · ' + kb('reset') + 'reset ball' : ''} · <span class="hide"><kbd>H</kbd>hide <kbd>Esc</kbd>pause</span></div>`;
     else gd.innerHTML = `<h5>DEFENSE · NO BALL</h5>
-      <div>${kb('up')}${kb('left')}${kb('down')}${kb('right')}move</div>
-      <div>${kb('jump')}jump (block / rebound) · ${kb('slapD')}slap / steal${twos ? ' · ' + kb('pass') + 'call for the ball' : ''}</div>
+      <div>${kb('up')}${kb('left')}${kb('down')}${kb('right')}slide: stay in front to cut off the drive</div>
+      <div>${kb('jump')}contest / block (jump with the shooter) · ${kb('slapD')}steal: reach at the ball side${twos ? ' · ' + kb('pass') + 'call for the ball' : ''}</div>
       <div>${app.mode === 'practice' ? kb('reset') + 'reset ball · ' : ''}<span class="hide"><kbd>H</kbd>hide <kbd>Esc</kbd>pause</span></div>`;
   }
 

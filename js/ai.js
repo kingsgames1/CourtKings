@@ -252,10 +252,17 @@ export class Bot {
       if (this.moveDir) { c.mx = this.moveDir.x; c.mz = this.moveDir.z; this.moveHold = 0.35; } else { c.mx = 0; c.mz = 0; }
       c.dribble = true;
       if (pick >= 0.55 && pick < 0.75) { this.plan = { type: 'spot', t: a.pos.clone().addScaledVector(toHoop, -1.6) }; this.think = 0.7; }
-    } else if (a.action === 'move' && this.diff !== 'easy' && a.move.t > a.move.dur * 0.6 && defDist < 1.6 && Math.random() < dt * P.moveRate * 3) {
-      // chain a quick crossover back the other way
+    } else if (a.action === 'move' && this.diff !== 'easy' && a.move.t > a.move.dur * 0.6 && defDist < 2.0 && a.combo < (this.diff === 'hard' ? 5 : 3)
+               && Math.random() < dt * P.moveRate * (this.diff === 'hard' ? 6 : 3.5)) {
+      // chain a different move: cross back the other way, go between the legs, or burst
+      const r = Math.random();
+      const back = toHoop.clone().multiplyScalar(-1);
       const perp = new THREE.Vector3(-toHoop.z, 0, toHoop.x).multiplyScalar(Math.random() < 0.5 ? 1 : -1);
-      c.mx = perp.x; c.mz = perp.z; c.dribble = true; this.moveDir = perp; this.moveHold = 0.3;
+      let d;
+      if (a.move.type === 'crossover' || a.move.type === 'quickcross') d = r < 0.5 ? back : perp.clone().addScaledVector(toHoop, 0.5).normalize();
+      else if (a.move.type === 'directional') d = r < 0.5 ? perp : back;
+      else d = r < 0.6 ? perp : perp.clone().addScaledVector(toHoop, 0.5).normalize();
+      c.mx = d.x; c.mz = d.z; c.dribble = true; this.moveDir = d; this.moveHold = 0.3;
     }
 
     // ball handler slap to clear a defender who is crowding
@@ -270,7 +277,9 @@ export class Bot {
       const toHoop = new THREE.Vector3(o.hoop.x - o.pos.x, 0, o.hoop.z - o.pos.z);
       const dh = toHoop.length(); toHoop.normalize();
       const sag = o.needsClear ? 1.0 : 0;
-      const g = Math.min(P.guard + sag + (dh > 8 ? 0.8 : 0), Math.max(0.6, dh - 0.4));
+      // smart defenders give a step of space against a handler who's chaining moves
+      const respect = o.combo >= 2 && o.chainT > 0 ? (this.diff === 'hard' ? 0.6 : this.diff === 'medium' ? 0.35 : 0) : 0;
+      const g = Math.min(P.guard + sag + respect + (dh > 8 ? 0.8 : 0), Math.max(0.6, dh - 0.4));
       this.guardTarget.copy(o.pos).addScaledVector(toHoop, g);
       // lead the handler a little
       this.guardTarget.x += o.vel.x * 0.15; this.guardTarget.z += o.vel.z * 0.15;
@@ -287,7 +296,7 @@ export class Bot {
     // contest shots
     const shooting = (o.action === 'shoot' || o.action === 'layup') && o.shot && !o.shot.released;
     if (shooting) {
-      if (this.lastShotSeen !== o.shot) { this.lastShotSeen = o.shot; this.contestDecided = Math.random() < P.contest * 0.6; this.contestDelay = P.react * 0.6 + 0.12; }
+      if (this.lastShotSeen !== o.shot) { this.lastShotSeen = o.shot; this.contestDecided = Math.random() < P.contest * 0.8; this.contestDelay = P.react * 0.5 + 0.1; }
       this.steer(o.pos, 0.3);
       this.contestDelay -= dt;
       if (this.contestDecided && this.contestDelay <= 0 && d < 2.2 && a.onGround) { c.jump = true; this.contestDecided = false; }
@@ -298,7 +307,11 @@ export class Bot {
     if (a.slapCD <= 0 && d < 1.3 && o.stun <= 0) {
       const bp = m.ballHoldPos(o);
       const reach = Math.hypot(bp.x - a.pos.x, bp.z - a.pos.z);
-      const smart = this.diff === 'easy' ? true : reach < 1.0;
+      // better bots reach at the ball side
+      const cf = Math.cos(o.facing), sf = Math.sin(o.facing);
+      const bl = (bp.x - o.pos.x) * cf - (bp.z - o.pos.z) * sf, dl = (a.pos.x - o.pos.x) * cf - (a.pos.z - o.pos.z) * sf;
+      const ballSide = Math.sign(bl) === Math.sign(dl) || Math.abs(dl) < 0.25 || o.looseT > 0;
+      const smart = this.diff === 'easy' ? true : reach < 1.0 && (ballSide || this.diff === 'medium' && Math.random() < 0.3);
       const shielded = o.action === 'move' && (this.diff !== 'easy' || (o.move && o.move.shield));
       if (smart && !shielded && Math.random() < dt * P.stealRate) c.slap = true;
     }

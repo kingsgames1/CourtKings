@@ -675,27 +675,40 @@ export class PlayerModel {
     const legL = { tx: 0, tz: 0.05, kx: 0.08 }, legR = { tx: 0, tz: -0.05, kx: 0.08 };
 
     // ---- locomotion ----
+    // each foot is planted for half the cycle and slides back under the body in a straight line at
+    // exactly ground speed, then swings forward; the phase advances by distance, so feet never skate
     const runAmp = Math.min(1, speed / 5.5);
-    this.runPhase += dt * (3 + speed * 1.75);
-    const ph = this.runPhase;
-    if (speed > 0.35 && !air) {
-      const sw = Math.sin(ph), cw = Math.cos(ph);
-      const fwdDot = (Math.sin(s.facing) * s.vel.x + Math.cos(s.facing) * s.vel.z) / speed;
-      if (fwdDot > 0.35) {
-        legL.tx = -0.85 * sw * runAmp; legR.tx = 0.85 * sw * runAmp;
-        legL.kx = 0.2 + Math.max(0, cw) * 1.25 * runAmp + 0.15 * runAmp;
-        legR.kx = 0.2 + Math.max(0, -cw) * 1.25 * runAmp + 0.15 * runAmp;
-        L.sx = 0.75 * sw * runAmp; R.sx = -0.75 * sw * runAmp; L.ex = -1.1; R.ex = -1.1; L.sz = 0.17; R.sz = -0.17;
-        lean = 0.12 + 0.18 * runAmp;
-        crouch = 0.18 + Math.abs(cw) * 0.07 * runAmp;
-      } else if (fwdDot < -0.35) { // backpedal
-        legL.tx = 0.5 * sw * runAmp; legR.tx = -0.5 * sw * runAmp;
-        legL.kx = 0.35 + Math.max(0, -cw) * 0.7; legR.kx = 0.35 + Math.max(0, cw) * 0.7;
+    const fwdDot = speed > 0.01 ? (Math.sin(s.facing) * s.vel.x + Math.cos(s.facing) * s.vel.z) / speed : 1;
+    const latV = Math.cos(s.facing) * s.vel.x - Math.sin(s.facing) * s.vel.z; // velocity toward the model's left (+x)
+    const gait = fwdDot > 0.35 ? 'run' : fwdDot < -0.35 ? 'back' : 'shuffle';
+    const LEG = 0.8;
+    const half = gait === 'run' ? 0.24 + 0.4 * runAmp : gait === 'back' ? 0.2 + 0.18 * runAmp : 0.14 + 0.12 * runAmp; // half a stride, metres
+    const omega = speed > 0.35 && !air ? Math.min(gait === 'shuffle' ? 30 : 18, speed * Math.PI / (2 * half)) : 0;
+    this.runPhase += dt * omega;
+    this.gaitW = damp(this.gaitW || 0, omega > 0 ? 1 : 0, 10, dt); // ease into and out of the stride
+    const ph = this.runPhase, gw = this.gaitW;
+    // pos: +1 front -> -1 back in a straight line while planted, smooth swing back to the front; lift while swinging
+    const foot = off => { const p = ((ph / (2 * Math.PI) + off) % 1 + 1) % 1; if (p < 0.5) return { pos: 1 - 4 * p, lift: 0 }; const q = (p - 0.5) * 2; return { pos: -Math.cos(Math.PI * q), lift: Math.sin(Math.PI * q) }; };
+    const legLen = gait === 'shuffle' ? 0.65 : LEG; // effective leg length (bent knees), tuned so planted feet hold still
+    const ang = d => Math.asin(Math.max(-0.95, Math.min(0.95, d / legLen)));
+    const fL = foot(0), fR = foot(0.5);
+    if (gw > 0.02 && !air) {
+      if (gait === 'run') {
+        legL.tx = -ang(fL.pos * half) * gw; legR.tx = -ang(fR.pos * half) * gw;
+        legL.kx = 0.15 + fL.lift * (0.6 + 0.9 * runAmp) * gw;
+        legR.kx = 0.15 + fR.lift * (0.6 + 0.9 * runAmp) * gw;
+        L.sx = -0.85 * legL.tx; R.sx = -0.85 * legR.tx; L.ex = -0.7 - 0.5 * runAmp; R.ex = L.ex; L.sz = 0.17; R.sz = -0.17;
+        lean = 0.1 + 0.2 * runAmp;
+        crouch = 0.16 + (1 - Math.abs(fL.lift - fR.lift)) * 0.08 * runAmp; // body dips as each foot lands
+      } else if (gait === 'back') {
+        legL.tx = ang(fL.pos * half) * gw; legR.tx = ang(fR.pos * half) * gw;
+        legL.kx = 0.3 + fL.lift * 0.6 * gw; legR.kx = 0.3 + fR.lift * 0.6 * gw;
         crouch = 0.35; lean = 0.1;
-      } else { // side shuffle
-        const k = Math.sin(ph * 1.1);
-        legL.tz = 0.2 + Math.max(0, k) * 0.28; legR.tz = -0.2 - Math.max(0, -k) * 0.28;
-        legL.kx = 0.35; legR.kx = 0.35; crouch = 0.42;
+      } else { // side shuffle: lead foot steps out, trail foot gathers, feet never cross
+        const sg = latV >= 0 ? 1 : -1, base = s.defending ? 0.36 : 0.22;
+        legL.tz = base + ang(sg * fL.pos * half) * gw; legR.tz = -base + ang(sg * fR.pos * half) * gw;
+        legL.kx = 0.35 + fL.lift * 0.3 * gw; legR.kx = 0.35 + fR.lift * 0.3 * gw;
+        crouch = 0.42 + (1 - Math.abs(fL.lift - fR.lift)) * 0.05;
       }
     }
 
@@ -704,16 +717,27 @@ export class PlayerModel {
     const ddt = Math.max(dt, 1e-3), cax = (s.vel.x - this.pvx) / ddt, caz = (s.vel.z - this.pvz) / ddt;
     this.pvx = s.vel.x; this.pvz = s.vel.z;
     const cutSide = Math.cos(s.facing) * cax - Math.sin(s.facing) * caz; // push toward the body's +X
+    const fwdAcc = Math.sin(s.facing) * cax + Math.cos(s.facing) * caz;
     this.cut = damp(this.cut || 0, air ? 0 : Math.max(-1, Math.min(1, cutSide / 45)), 12, dt);
     this.plant = damp(this.plant || 0, air ? 0 : Math.min(1, Math.hypot(cax, caz) / 50), 12, dt);
-    sideLean -= this.cut * 0.3; crouch += this.plant * 0.12;
+    // burst: lean into the first steps; stop: sit back on a staggered jump-stop
+    this.burst = damp(this.burst || 0, air ? 0 : Math.max(0, Math.min(1, fwdAcc / 30)), 9, dt);
+    const braking = speed > 0.01 ? -(s.vel.x * cax + s.vel.z * caz) / speed : 0;
+    this.stopK = damp(this.stopK || 0, air || speed > 3 ? 0 : Math.max(0, Math.min(1, braking / 25)), 14, dt);
+    sideLean -= this.cut * 0.4; twist += this.cut * 0.15; crouch += this.plant * 0.12;
+    lean += this.burst * 0.28;
+    if (this.stopK > 0.05) {
+      const st = this.stopK;
+      legL.tx += -0.35 * st; legR.tx += 0.25 * st; legL.kx += 0.25 * st; legR.kx += 0.35 * st;
+      crouch += 0.2 * st; lean -= 0.12 * st;
+    }
 
     // ---- defense stance ----
     if (s.defending && !air && !s.stun) {
       crouch = 0.78; lean = 0.38; headUp = 0.25;
-      legL.tz = Math.max(legL.tz, 0.32); legR.tz = Math.min(legR.tz, -0.32);
+      if (!(gait === 'shuffle' && gw > 0.3)) { legL.tz = Math.max(legL.tz, 0.32); legR.tz = Math.min(legR.tz, -0.32); } // the shuffle already set wide, planted feet
       L.sz = 1.05; R.sz = -1.05; L.sx = -0.55; R.sx = -0.55; L.ex = -0.55; R.ex = -0.55;
-      if (speed > 0.3) { const k = Math.sin(ph * 1.3); legL.tz = 0.32 + k * 0.14; legR.tz = -0.32 + k * 0.14; L.sz += k * 0.1; R.sz += k * 0.1; }
+      if (gw > 0.3) { const k = Math.sin(ph); L.sz += k * 0.08; R.sz += k * 0.08; }
     }
 
     // ---- dribbling ----
@@ -741,12 +765,17 @@ export class PlayerModel {
     // ---- actions ----
     if (a === 'shoot' || a === 'layup') {
       const sh = s.shot; const released = sh && sh.released;
-      crouch = air ? 0 : (released ? 0.08 : 0.5);
-      if (air) { legL.tx = -0.12; legR.tx = -0.05; legL.kx = 0.25; legR.kx = 0.15; }
+      const jumpAt = (sh && sh.jumpAt) || 0.18;
+      const dip = Math.min(1, (s.actionT || 0) / Math.max(0.05, jumpAt));
+      crouch = air ? 0 : (released ? 0.08 : 0.2 + 0.45 * dip * dip);  // sink into the legs, then explode up
+      if (air) {
+        const vyUp = Math.max(0, Math.min(1, (s.vy || 0) / 3.5));
+        legL.tx = -0.12 - 0.1 * (1 - vyUp); legR.tx = -0.05; legL.kx = 0.1 + 0.3 * (1 - vyUp); legR.kx = 0.08 + 0.2 * (1 - vyUp);
+      }
       if (a === 'layup') { legL.tx = -1.15; legL.kx = 1.45; legR.tx = 0.15; legR.kx = 0.25; }
       // follow-through when the ball is gone: shooting arm up, wrist down
       R.sx = released ? -3.0 : -2.5; R.sz = -0.12; R.ex = released ? -0.05 : -1.3;
-      L.sx = released ? -2.3 : -2.3; L.sz = 0.45; L.ex = released ? -0.5 : -1.0;
+      L.sx = released ? -2.0 : -2.3; L.sz = released ? 0.6 : 0.45; L.ex = released ? -0.35 : -1.0; // guide hand falls away
       if (a === 'layup') { R.sx = -3.05; R.ex = -0.05; L.sx = -0.9; L.ex = -0.5; L.sz = 0.3; }
       lean = -0.04; headUp = 0.3;
     } else if (a === 'dunk' && s.dunk) {
@@ -774,7 +803,11 @@ export class PlayerModel {
         R.sx = -3.0; L.sx = -3.0; R.ex = -0.1; L.ex = -0.1;
       }
     } else if (a === 'move' && s.move) {
-      const mv = s.move, u = Math.min(1, mv.t / mv.dur), k = Math.sin(u * Math.PI);
+      const mv = s.move, u = Math.min(1, mv.t / mv.dur);
+      // chained moves start from the previous move's depth instead of popping back up to neutral
+      if (this.lastMove !== mv) { this.moveCarry = this.moveK || 0; this.lastMove = mv; }
+      const k = Math.max(Math.sin(u * Math.PI), this.moveCarry * (1 - u * 2.2));
+      this.moveK = k;
       const dir = mv.side; // +1 = toward model's left
       crouch = 0.72 + k * 0.12; lean = 0.38; headUp = 0.35;
       sideLean = -dir * 0.3 * k;
@@ -797,6 +830,7 @@ export class PlayerModel {
       const right = (u < 0.5 ? mv.from : mv.to) === 'R';
       const o = right ? L : R; o.sx = -0.7; o.sz = (right ? 1 : -1) * 0.7; o.ex = -0.6;
     } else if (a === 'slap') {
+      this.moveK = 0;
       const k = Math.min(1, s.actionT / 0.26);
       R.sx = -1.4; R.sz = -1.55 + k * 2.3; R.ex = -0.12;
       twist = 0.55 - k * 1.0; lean = 0.4; crouch = Math.max(crouch, 0.45);
@@ -821,21 +855,34 @@ export class PlayerModel {
     this.stars.visible = s.stun > 0;
     if (this.stars.visible) { this.stars.rotation.y = time * 6; this.stars.position.y = 2.2 - crouch * 0.15; }
     if (s.landT > 0) crouch = Math.max(crouch, s.landT * 2.4);
+    if (air) { this.airT = (this.airT || 0) + dt; this.peakY = Math.max(this.peakY || 0, s.pos.y); this.landAge = 9; }
+    else if (this.airT > 0) { this.landHit = Math.min(1, 0.35 + (this.peakY || 0) * 1.1); this.airT = 0; this.peakY = 0; this.landAge = 0; }
+    else this.landAge = (this.landAge ?? 9) + dt;
+    if (this.landAge < 0.4 && s.fall <= 0) {
+      const t = this.landAge, k = t < 0.05 ? t / 0.05 : Math.exp(-(t - 0.05) * 8);
+      crouch += 0.5 * this.landHit * k; lean += 0.12 * this.landHit * k;
+      if (!s.hasBall && !a) { L.sz += 0.35 * k; R.sz -= 0.35 * k; L.sx -= 0.3 * k; R.sx -= 0.3 * k; }
+    }
+    crouch = Math.min(crouch, 1.05);
 
     // ---- apply FK with damping ----
     const k = 16;
     const set = (key, v, kk = k) => { P[key] = damp(P[key] ?? v, v, kk, dt); return P[key]; };
-    this.hips.position.y = 0.98 - set('crouch', crouch, 14) * 0.2;
+    this.hips.position.y = 0.98 - set('crouch', crouch, this.landAge < 0.1 ? 30 : 14) * 0.2;
     this.spine.rotation.x = set('lean', lean + P.crouch * 0.22);
     this.spine.rotation.y = set('twist', twist, 14);
     this.spine.rotation.z = set('slean', sideLean, 14);
     const c = P.crouch;
+    const toe = set('toe', air && s.fall <= 0 ? 0.45 : 0, 12);
+    if (a !== 'move') this.moveK = damp(this.moveK || 0, 0, 8, dt);
     for (const [side, lg] of [['L', legL], ['R', legR]]) {
       const leg = this.legs[side];
-      leg.thigh.rotation.x = set('t' + side, lg.tx - c * 0.75, 20);
-      leg.thigh.rotation.z = set('tz' + side, lg.tz, 20);
-      leg.knee.rotation.x = set('k' + side, lg.kx + c * 1.35, 20);
-      leg.ankle.rotation.x = -leg.thigh.rotation.x - leg.knee.rotation.x; // keep feet flat
+      // while striding the legs track the gait almost exactly (heavy smoothing would shrink the step and make the feet skate)
+      const lk = this.gaitW > 0.5 && !a ? 70 : 20;
+      leg.thigh.rotation.x = set('t' + side, lg.tx - c * 0.75, lk);
+      leg.thigh.rotation.z = set('tz' + side, lg.tz, lk);
+      leg.knee.rotation.x = set('k' + side, lg.kx + c * 1.35, lk);
+      leg.ankle.rotation.x = -leg.thigh.rotation.x - leg.knee.rotation.x + toe; // flat on the floor, pointed in the air
     }
     const ak = a === 'slap' ? 40 : 22;
     for (const [side, ar] of [['L', L], ['R', R]]) {
@@ -858,7 +905,7 @@ export class PlayerModel {
 
     // ---- arm IK: hands go to the ball (dribble, shot set, dunk) or the rim ----
     const ik = s.ik || {};
-    const ikk = ik.rim ? 30 : 26;
+    const ikk = ik.rim ? 30 : ik.fast ? 45 : 26;
     if (ik.R || ik.L) this.root.updateMatrixWorld(true);
     for (const side of ['L', 'R']) {
       const st = this.ikState[side];
